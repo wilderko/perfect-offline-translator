@@ -30,6 +30,7 @@ from offlinetranslator.hotkey_watcher import start_double_copy_watcher
 from offlinetranslator.ollama_client import OllamaClient, OllamaConnectionError
 from offlinetranslator.server import create_app
 from offlinetranslator.stt import OfflineSttManager, recommended_stt_model_id
+from offlinetranslator.system_env import system_env
 from offlinetranslator.tts import OfflineTtsManager, first_run_voice_ids
 
 
@@ -259,7 +260,7 @@ def _ensure_ollama_running(portable_root: Path | None = None) -> subprocess.Pope
         return None
 
     try:
-        env = os.environ.copy()
+        env = system_env()
         if portable_bin is not None and root is not None:
             models_dir = root / "models"
             models_dir.mkdir(parents=True, exist_ok=True)
@@ -328,6 +329,7 @@ def _open_app_window(url: str) -> None:
                 [browser, f"--app={url}"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                env=system_env(),
             )
             return
         except OSError:

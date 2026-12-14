@@ -14,6 +14,7 @@ import webbrowser
 from typing import Callable
 
 from .config import DEFAULT_SERVER_HOST, DEFAULT_SERVER_PORT
+from .system_env import system_env
 
 
 class DoubleCopyDetector:
@@ -92,6 +93,7 @@ def open_quick_popup(text: str, base_url: str) -> None:
                 [browser, f"--app={url}", "--window-size=560,460"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                env=system_env(),
             )
             return
         except OSError:
