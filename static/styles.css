@@ -895,6 +895,90 @@ html, body {
   font-size: 0.9rem;
 }
 
+.doc-view-switch {
+  display: inline-flex;
+  gap: 0.25rem;
+  background: var(--surface-subtle);
+  padding: 0.22rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  margin-bottom: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.doc-view-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 500;
+  padding: 0.42rem 0.95rem;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.doc-view-btn:hover { color: var(--text); background: var(--surface-hover); }
+.doc-view-btn.active {
+  background: var(--surface);
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.doc-compare {
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.doc-compare-head, .doc-compare-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.doc-compare-head {
+  border-bottom: 1px solid var(--border);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  /* keep the headings above the text columns when the body shows a scrollbar */
+  scrollbar-gutter: stable;
+  overflow: hidden;
+}
+
+.doc-compare-head > div { padding: 0.55rem 1rem; }
+
+.doc-compare-body {
+  max-height: 520px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+.doc-compare-row + .doc-compare-row { border-top: 1px solid var(--border); }
+
+.doc-compare-cell {
+  padding: 0.75rem 1rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  font-size: 0.9rem;
+  min-width: 0;
+}
+
+.doc-compare-head > div + div,
+.doc-compare-cell + .doc-compare-cell { border-left: 1px solid var(--border); }
+
+@media (max-width: 640px) {
+  .doc-compare-head { display: none; }
+  .doc-compare-row { grid-template-columns: 1fr; }
+  .doc-compare-cell + .doc-compare-cell { border-left: none; border-top: 1px dashed var(--border); }
+}
+
 /* Glossary */
 .glossary-form {
   display: grid;

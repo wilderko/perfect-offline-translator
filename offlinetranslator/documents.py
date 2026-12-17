@@ -6,7 +6,7 @@ import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -78,6 +78,33 @@ def _make_preview(text: str) -> tuple[str, bool, int]:
     return text[:MAX_PREVIEW_CHARS], True, total
 
 
+def _cap_pairs(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Limit aligned (source, translation) pairs to the same budget as the text previews."""
+    out: list[tuple[str, str]] = []
+    used = 0
+    for src, tgt in pairs:
+        src, tgt = src[:MAX_PREVIEW_CHARS], tgt[:MAX_PREVIEW_CHARS]
+        used += max(len(src), len(tgt))
+        if out and used > MAX_PREVIEW_CHARS:
+            break
+        out.append((src, tgt))
+    return out
+
+
+def _source_preview(source_text: str, pairs: list[tuple[str, str]], *, ocr_used: bool = False) -> dict:
+    """Result fields that let the UI show the extracted/recognized source next to the translation."""
+    text, truncated, total = _make_preview(source_text)
+    capped = _cap_pairs(pairs)
+    return {
+        "source_preview_text": text,
+        "source_preview_truncated": truncated,
+        "source_total_chars": total,
+        "source_ocr_used": ocr_used,
+        "preview_pairs": capped,
+        "preview_pairs_truncated": capped != pairs,
+    }
+
+
 @dataclass
 class DocumentTranslationResult:
     output_bytes: bytes
@@ -90,6 +117,14 @@ class DocumentTranslationResult:
     preview_text: str
     preview_truncated: bool = False
     total_chars: int = 0
+    # Source text as it was read from the document (OCR output for scans), for review next to the translation.
+    source_preview_text: str = ""
+    source_preview_truncated: bool = False
+    source_total_chars: int = 0
+    source_ocr_used: bool = False
+    # Aligned (source, translation) units: pages, paragraphs or subtitle cues.
+    preview_pairs: list[tuple[str, str]] = field(default_factory=list)
+    preview_pairs_truncated: bool = False
 
 
 def translate_document(
@@ -148,6 +183,7 @@ def translate_document(
             preview_text=preview_text,
             preview_truncated=preview_truncated,
             total_chars=total_chars,
+            **_source_preview(text, [(text, res.translated_text)]),
         )
 
     if ext == ".docx":
@@ -299,6 +335,7 @@ def _translate_docx(
     prev_src = ""
     prev_tgt = ""
     preview_lines: list[str] = []
+    pairs: list[tuple[str, str]] = []
 
     for idx, para in enumerate(paragraphs, start=1):
         original = para.text
@@ -329,6 +366,7 @@ def _translate_docx(
         prev_src = extract_context_tail(original)
         prev_tgt = extract_context_tail(translated)
         preview_lines.append(translated)
+        pairs.append((original, translated))
 
     if progress_cb:
         progress_cb(max(total, 1), max(total, 1), "Done")
@@ -347,6 +385,7 @@ def _translate_docx(
         preview_text=preview_text,
         preview_truncated=preview_truncated,
         total_chars=total_chars,
+        **_source_preview("\n\n".join(src for src, _ in pairs), pairs),
     )
 
 
@@ -399,6 +438,7 @@ def _translate_odt(
         prev_src = ""
         prev_tgt = ""
         preview_lines: list[str] = []
+        pairs: list[tuple[str, str]] = []
 
         for idx, (elem, original) in enumerate(units, start=1):
             if progress_cb:
@@ -447,6 +487,7 @@ def _translate_odt(
             prev_src = extract_context_tail(original)
             prev_tgt = extract_context_tail(translated)
             preview_lines.append(translated)
+            pairs.append((original, translated))
 
         if progress_cb:
             progress_cb(max(total, 1), max(total, 1), "Done")
@@ -477,6 +518,7 @@ def _translate_odt(
         preview_text=preview_text,
         preview_truncated=preview_truncated,
         total_chars=total_chars,
+        **_source_preview("\n\n".join(src for src, _ in pairs), pairs),
     )
 
 
@@ -497,6 +539,7 @@ def _translate_pdf(
     total_pages = len(reader.pages)
     non_empty_pages: list[tuple[int, str]] = []
     ocr_err: str | None = None
+    ocr_used = False
 
     for i, page in enumerate(reader.pages, start=1):
         txt = (page.extract_text() or "").strip()
@@ -507,6 +550,7 @@ def _translate_pdf(
                 ocr_txt = ocr_pdf_page(content, i, page, lang_hint=source_lang)
                 if len(ocr_txt) > len(txt):
                     txt = ocr_txt
+                    ocr_used = True
             except RuntimeError as exc:
                 ocr_err = str(exc)
         if txt:
@@ -524,6 +568,7 @@ def _translate_pdf(
     glossary = engine.storage.get_active_glossary_map(resolved_src, resolved_tgt)
 
     translated_pages: list[str] = []
+    source_pages: list[str] = []
     prev_src = ""
     prev_tgt = ""
     total = len(non_empty_pages)
@@ -546,6 +591,7 @@ def _translate_pdf(
             preserve_code=preserve_code,
         )
         translated_pages.append(f"## Page {page_num}\n\n{translated}")
+        source_pages.append(f"## Page {page_num}\n\n{page_text}")
         prev_src = extract_context_tail(page_text)
         prev_tgt = extract_context_tail(translated)
 
@@ -565,6 +611,11 @@ def _translate_pdf(
         preview_text=preview_text,
         preview_truncated=preview_truncated,
         total_chars=total_chars,
+        **_source_preview(
+            "\n\n---\n\n".join(source_pages),
+            list(zip(source_pages, translated_pages)),
+            ocr_used=ocr_used,
+        ),
     )
 
 
@@ -614,6 +665,7 @@ def _translate_image(
         preview_text=preview_text,
         preview_truncated=preview_truncated,
         total_chars=total_chars,
+        **_source_preview(extracted, [(extracted, res.translated_text)], ocr_used=True),
     )
 
 
@@ -665,6 +717,7 @@ def _translate_subtitles(
 
     cue_total = sum(1 for _, body in parsed_blocks if any(b.strip() for b in body))
     out_blocks: list[str] = []
+    pairs: list[tuple[str, str]] = []
     prev_src = ""
     prev_tgt = ""
     done_cues = 0
@@ -692,6 +745,7 @@ def _translate_subtitles(
             preserve_code=False,
         )
         out_blocks.append("\n".join(headers + [translated]))
+        pairs.append(("\n".join(headers + [cue_text]), "\n".join(headers + [translated])))
         prev_src = cue_text
         prev_tgt = translated
 
@@ -711,4 +765,5 @@ def _translate_subtitles(
         preview_text=preview_text,
         preview_truncated=preview_truncated,
         total_chars=total_chars,
+        **_source_preview(raw, pairs),
     )

@@ -414,6 +414,12 @@ def create_app(
             payload["preview_text"] = job.result.preview_text
             payload["preview_truncated"] = job.result.preview_truncated
             payload["total_chars"] = job.result.total_chars
+            payload["source_preview_text"] = job.result.source_preview_text
+            payload["source_preview_truncated"] = job.result.source_preview_truncated
+            payload["source_total_chars"] = job.result.source_total_chars
+            payload["source_ocr_used"] = job.result.source_ocr_used
+            payload["preview_pairs"] = [list(p) for p in job.result.preview_pairs]
+            payload["preview_pairs_truncated"] = job.result.preview_pairs_truncated
         return jsonify(payload)
 
     @app.route("/api/documents/jobs/<job_id>/download", methods=["GET"])

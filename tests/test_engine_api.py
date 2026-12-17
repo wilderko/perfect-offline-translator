@@ -352,6 +352,130 @@ class TestEngineAndApi(unittest.TestCase):
         self.assertIn("Done", docx_msgs)
         self.assertFalse(any("Odsek" in m or "Hotovo" in m for m in docx_msgs))
 
+    def test_scanned_pdf_exposes_recognized_text_and_aligned_pairs(self):
+        # Two image-only pages: the OCR output must be returned next to the translation.
+        from unittest import mock
+
+        from pypdf import PdfWriter
+
+        writer = PdfWriter()
+        writer.add_blank_page(width=200, height=200)
+        writer.add_blank_page(width=200, height=200)
+        buf = io.BytesIO()
+        writer.write(buf)
+        recognized = {1: "First scanned page with enough text.", 2: "Second scanned page with enough text."}
+
+        with mock.patch(
+            "offlinetranslator.documents.ocr_pdf_page",
+            side_effect=lambda _content, page_no, _page, lang_hint="auto": recognized[page_no],
+        ):
+            res = translate_document(
+                self.engine,
+                filename="scan.pdf",
+                content=buf.getvalue(),
+                source_lang="en",
+                target_lang="sk",
+                model="huihui_ai/Qwen4-abliterated",
+            )
+
+        self.assertTrue(res.source_ocr_used)
+        self.assertFalse(res.source_preview_truncated)
+        self.assertIn(recognized[1], res.source_preview_text)
+        self.assertIn(recognized[2], res.source_preview_text)
+        self.assertNotIn("[TR:", res.source_preview_text)
+        self.assertEqual(res.source_total_chars, len(res.source_preview_text))
+        self.assertEqual(len(res.preview_pairs), 2)
+        self.assertFalse(res.preview_pairs_truncated)
+        for page_no, (src, tgt) in enumerate(res.preview_pairs, start=1):
+            self.assertEqual(src, f"## Page {page_no}\n\n{recognized[page_no]}")
+            self.assertIn(f"## Page {page_no}", tgt)
+            self.assertIn(f"[TR:{recognized[page_no]}]", tgt)
+        # The translation itself is unchanged by the new fields.
+        self.assertEqual(res.preview_text, res.output_bytes.decode("utf-8"))
+
+    def test_document_source_preview_for_text_formats_and_api(self):
+        doc = Document()
+        doc.add_paragraph("Hello world from offline translator.")
+        doc.add_paragraph("Second paragraph.")
+        buf = io.BytesIO()
+        doc.save(buf)
+        res = translate_document(
+            self.engine,
+            filename="sample.docx",
+            content=buf.getvalue(),
+            source_lang="en",
+            target_lang="sk",
+            model="huihui_ai/Qwen4-abliterated",
+        )
+        self.assertFalse(res.source_ocr_used)
+        self.assertEqual(res.source_preview_text, "Hello world from offline translator.\n\nSecond paragraph.")
+        self.assertEqual([src for src, _ in res.preview_pairs], ["Hello world from offline translator.", "Second paragraph."])
+        self.assertIn("[TR:Second paragraph.]", res.preview_pairs[1][1])
+
+        srt = "1\n00:00:01,000 --> 00:00:03,000\nBreak a leg!\n\n2\n00:00:04,000 --> 00:00:06,500\nThank you!\n"
+        srt_res = translate_document(
+            self.engine,
+            filename="movie.srt",
+            content=srt.encode("utf-8"),
+            source_lang="en",
+            target_lang="sk",
+            model="huihui_ai/Qwen4-abliterated",
+        )
+        self.assertEqual(srt_res.source_preview_text, srt)
+        self.assertEqual(len(srt_res.preview_pairs), 2)
+        self.assertEqual(srt_res.preview_pairs[0][0], "1\n00:00:01,000 --> 00:00:03,000\nBreak a leg!")
+
+        # The job status endpoint hands the same fields to the web UI.
+        import time
+
+        client = self.client
+        up = client.post(
+            "/api/documents/translate",
+            data={
+                "file": (io.BytesIO(b"Plain text to translate."), "note.txt"),
+                "source_lang": "en",
+                "target_lang": "sk",
+                "model": "huihui_ai/Qwen4-abliterated",
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(up.status_code, 202)
+        job_id = up.get_json()["job_id"]
+        job = {}
+        for _ in range(100):
+            job = client.get(f"/api/documents/jobs/{job_id}").get_json()
+            if job["status"] != "running":
+                break
+            time.sleep(0.05)
+        self.assertEqual(job["status"], "done", job)
+        self.assertEqual(job["source_preview_text"], "Plain text to translate.")
+        self.assertFalse(job["source_ocr_used"])
+        self.assertFalse(job["preview_pairs_truncated"])
+        self.assertEqual(job["preview_pairs"], [["Plain text to translate.", job["preview_text"]]])
+
+    def test_preview_pairs_respect_the_preview_budget(self):
+        from offlinetranslator import documents
+
+        pairs = [("a" * 40, "b" * 40), ("c" * 40, "d" * 40), ("e" * 40, "f" * 40)]
+        with mock_budget(documents, 100):
+            fields = documents._source_preview("x" * 250, pairs)
+        self.assertEqual(fields["preview_pairs"], pairs[:2])
+        self.assertTrue(fields["preview_pairs_truncated"])
+        self.assertTrue(fields["source_preview_truncated"])
+        self.assertEqual(len(fields["source_preview_text"]), 100)
+        self.assertEqual(fields["source_total_chars"], 250)
+        with mock_budget(documents, 100):
+            one = documents._source_preview("x", [("a" * 300, "b" * 10)])
+        # A single oversized unit is cut, never dropped.
+        self.assertEqual(one["preview_pairs"], [("a" * 100, "b" * 10)])
+        self.assertTrue(one["preview_pairs_truncated"])
+
+
+def mock_budget(module, chars):
+    from unittest import mock
+
+    return mock.patch.object(module, "MAX_PREVIEW_CHARS", chars)
+
 
 if __name__ == "__main__":
     unittest.main()
