@@ -102,6 +102,7 @@
       no_local_model: "(Žiadny lokálny model)",
       stopped_by_user: "Zastavené používateľom",
       ollama_offline_msg: "Lokálny Ollama server nebeží na 127.0.0.1:11434. Spustite v termináli: ollama serve",
+      backend_unreachable_msg: "Lokálny server Perfect Offline Translator nie je dostupný (možno bol proces ukončený). Spustite aplikáciu znova (napr. perfect-offline-translator).",
       glossary_empty: "Zatiaľ žiadne pojmy v glosári. Pridajte prvý pojem vyššie.",
       history_empty: "Žiadne záznamy v histórii.",
       settings_title: "⚙️ Nastavenia",
@@ -225,6 +226,7 @@
       no_local_model: "(No local model installed)",
       stopped_by_user: "Stopped by user",
       ollama_offline_msg: "Local Ollama server is not running on 127.0.0.1:11434. Start it with: ollama serve",
+      backend_unreachable_msg: "Local Perfect Offline Translator server is unreachable (it may have been closed). Please restart the app (e.g. perfect-offline-translator).",
       glossary_empty: "No glossary terms yet. Add your first term above.",
       history_empty: "No history entries yet.",
       settings_title: "⚙️ Settings",
@@ -845,11 +847,14 @@
         teleEl.appendChild(sp);
       } else {
         outputEl.textContent = "";
-        showBanner(err.message);
+        const rawMsg = (err && err.message) ? String(err.message) : String(err || "Error");
+        const isFetchDown = (err && err.name === "TypeError") || /failed to fetch|networkerror|load failed/i.test(rawMsg);
+        const friendlyMsg = isFetchDown ? t("backend_unreachable_msg") : rawMsg;
+        showBanner(friendlyMsg);
         teleEl.textContent = "";
         const sp = document.createElement("span");
         sp.style.color = "var(--danger)";
-        sp.textContent = err.message;
+        sp.textContent = friendlyMsg;
         teleEl.appendChild(sp);
       }
     } finally {
@@ -2974,7 +2979,11 @@
       }
     };
     sendPing();
-    setInterval(sendPing, 3000);
+    setInterval(sendPing, 10000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) sendPing();
+    });
+    window.addEventListener("focus", sendPing);
     window.addEventListener("pagehide", sendBye);
     window.addEventListener("beforeunload", sendBye);
   }

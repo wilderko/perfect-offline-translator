@@ -42,14 +42,15 @@ class DesktopLifecycle:
         self,
         on_shutdown: Callable[[], None],
         *,
-        bye_grace_seconds: float = 2.5,
-        heartbeat_timeout_seconds: float = 12.0,
+        bye_grace_seconds: float = 3.0,
+        heartbeat_timeout_seconds: float = 300.0,
     ) -> None:
         self._on_shutdown = on_shutdown
         self._bye_grace = bye_grace_seconds
         self._heartbeat_timeout = heartbeat_timeout_seconds
         self._lock = threading.Lock()
         self._clients: dict[str, float] = {}
+        self._last_activity = time.monotonic()
         self._ever_connected = False
         self._shutdown_triggered = False
         self._grace_timer: threading.Timer | None = None
@@ -66,10 +67,20 @@ class DesktopLifecycle:
                 self._grace_timer.cancel()
                 self._grace_timer = None
 
+    def touch(self) -> None:
+        """Record any local API activity (translation, document job, extension call) to keep server alive."""
+        now = time.monotonic()
+        with self._lock:
+            self._last_activity = now
+            if self._clients:
+                for cid in list(self._clients.keys()):
+                    self._clients[cid] = now
+
     def ping(self, client_id: str) -> None:
         now = time.monotonic()
         with self._lock:
             self._ever_connected = True
+            self._last_activity = now
             self._clients[client_id] = now
             if self._grace_timer is not None:
                 self._grace_timer.cancel()
@@ -101,6 +112,8 @@ class DesktopLifecycle:
             should_stop = False
             with self._lock:
                 if not self._ever_connected or self._shutdown_triggered:
+                    continue
+                if (now - self._last_activity) <= self._heartbeat_timeout:
                     continue
                 stale = [cid for cid, ts in self._clients.items() if (now - ts) > self._heartbeat_timeout]
                 for cid in stale:
@@ -134,7 +147,8 @@ def _find_running_instance_url(preferred: int = DEFAULT_SERVER_PORT) -> str | No
                 continue
         url = f"http://{DEFAULT_SERVER_HOST}:{candidate}"
         try:
-            with urllib.request.urlopen(f"{url}/api/bootstrap", timeout=0.45) as resp:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(f"{url}/api/bootstrap", timeout=0.45) as resp:
                 if resp.status == 200:
                     payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
                     if isinstance(payload, dict) and payload.get("app") == __app_name__:
@@ -473,6 +487,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         signal.signal(signal.SIGINT, _handle_signal)
         signal.signal(signal.SIGTERM, _handle_signal)
+        if hasattr(signal, "SIGHUP"):
+            # Closing a launcher terminal must not kill the live desktop Web UI backend.
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
     except ValueError:
         pass
 

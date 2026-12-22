@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.5.6 (2026-12-22)
+
+### Fixed
+- **🐧 Desktop / Linux `"Failed to fetch"` Background-Tab & Proxy Fix**:
+  - Increased `DesktopLifecycle` heartbeat timeout from `12s` to `300s` (5 minutes) so browser background-tab timer throttling (Chrome/Firefox throttle background `setInterval` to 60s) no longer silently shuts down the local server while the tab is open.
+  - Added automatic API activity tracking (`touch()` on every `/api/` request), `SIGHUP` ignore on POSIX (closing the launcher terminal no longer kills the backend), immediate heartbeat refresh on tab `visibilitychange`/`focus`, and a clear localized error message if the local backend is unreachable.
+  - Disabled environment proxy inheritance (`trust_env=False` / empty `ProxyHandler`) for loopback `127.0.0.1` Ollama and single-instance checks so system `HTTP_PROXY`/`ALL_PROXY` variables never break local offline calls.
+- **🔧 Android `Hy-MT3 1.8B` GGUF Double-Template Fix**:
+  - Avoids double-wrapping Hunyuan turn delimiters when the loaded GGUF embeds its own native chat template.
+
+### Added
+- **⚡ Instant Offline Multilingual Dictionary (0 ms Fast-Path — Android, Floating Overlay & Desktop)**:
+  - Bundled a compact, sense-aligned offline multilingual dictionary derived from Wiktionary (CC-BY-SA 4.0) covering major pairs (`en`, `sk`, `pt` / `pt-BR`, `cs`, `de`, `es`, `fr`, `it`, `pl`, `hu`, `uk`, `ru`, `nl`, `hr`).
+  - Single-word and short-idiom neutral lookups (e.g., `plumber → inštalatér`, `honeymoon → svadobná cesta`, `encanador → inštalatér`, `lua de mel → svadobná cesta`) now resolve in **<5 ms** with curated dictionary alternatives — eliminating both single-word 4B model latency and 4B lexical drift in Slovak & Brazilian Portuguese.
+  - Added single-word language disambiguation for **Auto-detect** (e.g., Portuguese words without diacritics like `encanador` or `lua de mel` no longer fall back to English) alongside expanded Portuguese stopwords.
+
+### Improved
+- **🚀 Significantly Faster Android On-Device GGUF Inference**:
+  - **Big-Core CPU Thread Detection**: inspects `/sys/devices/system/cpu/cpu*/cpufreq/cpuinfo_max_freq` to run `llama.cpp` strictly on physical performance/big cores (`2–4` threads) instead of spilling threads onto slow LITTLE cores on 8-core Android SoCs.
+  - **KV-Cache Prompt Prefix Reuse**: reuses the already-evaluated ~75-token TranslateGemma/LLM instruction prefix across consecutive translations via `LlamaBridge.generateContinueStream`, dramatically cutting prefill latency on repeat translations in the same language pair.
+  - **Dynamic Short-Input Token Budget**: caps `maxTokens` dynamically for short words/phrases (`96` / `256` vs `768`) to prevent runaway decoding.
+
 ## v1.5.5 (2026-12-19)
 
 ### Added

@@ -64,7 +64,7 @@ Arabic (Saudi Arabia, Egypt), Bengali, Bulgarian, Catalan, Chinese (Simplified, 
 Get pre-packaged releases from **[offlinetranslator.app](https://offlinetranslator.app)** or **[GitHub Releases](https://github.com/wilderko/perfect-offline-translator/releases)**:
 
 ### Android
-- Download `perfect-offline-translator-v1.5.5-arm64-v8a.apk` (recommended for modern phones) or install via **[Zapstore](https://zapstore.dev/apps/app.offlinetranslator)**.
+- Download `perfect-offline-translator-v1.5.6-arm64-v8a.apk` (recommended for modern phones) or install via **[Zapstore](https://zapstore.dev/apps/app.offlinetranslator)**.
 - **100% offline engine bundled inside the APK (zero Google Play Services, GrapheneOS ready):** `llama.cpp` (ARMv9 NEON GGUF) + Apache-2.0 **Google LiteRT-LM** runtime + `Sherpa-ONNX` (ASR + VAD + TTS) + `Tesseract 5` OCR + `pdfbox-android`.
 - **Quality-First Automatic Model Selection on First Launch:**
   - **12–16 GB RAM Flagships**: **`TranslateGemma 4B (imatrix i1-Q6_K, 3.19 GB)`** — dedicated 55-language Google translator for maximum idiom & grammar accuracy.
@@ -86,8 +86,8 @@ Download `Perfect_Offline_Translator-x86_64.AppImage` from GitHub Releases, make
 
 **Or from `.tar.gz` archive:**
 ```bash
-tar xzf perfect-offline-translator-v1.5.5-linux.tar.gz
-cd perfect-offline-translator-v1.5.5-linux
+tar xzf perfect-offline-translator-v1.5.6-linux.tar.gz
+cd perfect-offline-translator-v1.5.6-linux
 pip install -r requirements.txt
 ollama pull translategemma:4b
 ./linux/install-linux-app.sh
@@ -106,8 +106,8 @@ nix run github:wilderko/perfect-offline-translator#cli      # CLI
 
 **Or script installer (Apple Silicon & Intel):**
 ```bash
-unzip perfect-offline-translator-v1.5.5-macos.zip
-cd perfect-offline-translator-v1.5.5-macos
+unzip perfect-offline-translator-v1.5.6-macos.zip
+cd perfect-offline-translator-v1.5.6-macos
 ./macos/install-macos.sh
 ```
 Compiles a native Mach-O launcher, ad-hoc signs `Perfect Offline Translator.app` into `/Applications`, sets up Python 3.10+ venv, runs a launch smoke test, and pulls `translategemma:12b` locally into Ollama.
@@ -118,7 +118,7 @@ Compiles a native Mach-O launcher, ad-hoc signs `Perfect Offline Translator.app`
 2. Double-click **`PerfectOfflineTranslator.exe`** — all data (`.\data\`) stays inside the unzipped folder (no `%LOCALAPPDATA%` or Registry writes).
 3. Uses existing local Ollama automatically, or run **`Setup-Portable-Ollama.bat`** once to unpack zero-admin portable Ollama into `.\ollama\` + `.\models\` inside the same folder!
 
-**Or script installer (`perfect-offline-translator-v1.5.5-windows.zip`):**
+**Or script installer (`perfect-offline-translator-v1.5.6-windows.zip`):**
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\windows\install-windows.ps1
 ```
@@ -133,5 +133,11 @@ Perfect Offline Translator is 100% free, open-source, and has zero telemetry. Su
 - **⚡ Bitcoin Lightning (AlbyHub):** `liberationtravel@getalby.com` (live BOLT11 invoice generator on [offlinetranslator.app/#donate](https://offlinetranslator.app/#donate))
 - **Monero (XMR):** `85jbhNcDuhhC9YXUFFbcEaN38Gv42T4xwCoMPqxbhZC1jJBtVPcsAxXb1BTk7ZzZKdefHGF18BEdGiy1Z11uTv7G77YKjK5`
 - **Zcash Shielded (ZEC):** `u1q5xmxesfqkkfxlg7vg4hywk6zvzuqlfnmwcve45a4h6a087g83x5c6uesg2dl25gvzeexqnun6t0flvph37wpry8ywjqqm7339j029nuyyvz8tdcdhdvcy2jyzaw4uyvy75ul9l0lhg00x4s9dvhm29l0kwttd0ge0f5f2urrg63hjtf`
+
+---
+
+## Attribution
+
+- Bundled offline single-word & idiom dictionary (`offline_dict.tsv.gz`) is derived from [Wiktionary](https://www.wiktionary.org/) via [Kaikki.org](https://kaikki.org/) under [CC-BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 Contact: `info@offlinetranslator.app`

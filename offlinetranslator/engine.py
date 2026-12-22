@@ -11,6 +11,7 @@ from typing import Any, Generator
 from .chunker import chunk_text, extract_context_tail
 from .config import LANGUAGES_BY_CODE, Language, get_language
 from .lang_detect import DetectionResult, detect_language
+from .offline_dict import get_offline_dictionary, is_eligible_query
 from .ollama_client import OllamaClient, detect_model_profile
 from .prompts import (
     TranslationContext,
@@ -197,12 +198,17 @@ class TranslationEngine:
 
         detected_lang: str | None = None
         det_confidence = 1.0
+        offline_dict = get_offline_dictionary()
         if req.source_lang == "auto":
             det = self.detect_source_language(
                 raw_text,
                 model_name=model_name,
                 allow_llm_fallback=(model_profile == "llm"),
             )
+            if det.confidence < 0.45 and offline_dict is not None and is_eligible_query(raw_text):
+                refined = offline_dict.detect_language_for_short_term(raw_text, target_lang.code)
+                if refined:
+                    det = DetectionResult(code=refined, confidence=0.90, method="offline_dict")
             source_lang = get_language(det.code)
             detected_lang = source_lang.code
             det_confidence = det.confidence
@@ -288,6 +294,62 @@ class TranslationEngine:
                     "applied_glossary": applied_glossary,
                 }
                 yield {"type": "token", "text": cached}
+                yield {"type": "done", "result": result.to_dict()}
+                return
+
+        # 1b. Instant Offline Dictionary fast-path (0 ms!) for isolated words & idioms
+        if (
+            offline_dict is not None
+            and req.tone == "neutral"
+            and not req.context_note.strip()
+            and not applied_glossary
+            and is_eligible_query(raw_text)
+        ):
+            dict_hit = offline_dict.lookup(raw_text, source_lang.code, target_lang.code)
+            if dict_hit is not None:
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                dict_model = "Offline Dictionary (Wiktionary)"
+                hist_id = None
+                if req.save_history:
+                    hist_id = self.storage.add_history(
+                        source_lang=source_lang.code,
+                        target_lang=target_lang.code,
+                        detected_lang=detected_lang,
+                        tone=req.tone,
+                        context_note=req.context_note,
+                        model=dict_model,
+                        source_text=raw_text,
+                        translated_text=dict_hit.primary,
+                        duration_ms=elapsed_ms,
+                        tokens_per_sec=0.0,
+                    )
+                result = TranslationResult(
+                    translated_text=dict_hit.primary,
+                    source_lang=source_lang.code,
+                    target_lang=target_lang.code,
+                    detected_lang=detected_lang,
+                    detection_confidence=det_confidence,
+                    model=dict_model,
+                    tone=req.tone,
+                    from_cache=False,
+                    chunks_count=1,
+                    duration_ms=elapsed_ms,
+                    history_id=hist_id,
+                    applied_glossary=applied_glossary,
+                )
+                yield {
+                    "type": "meta",
+                    "source_lang": source_lang.code,
+                    "detected_lang": detected_lang,
+                    "detection_confidence": det_confidence,
+                    "model": dict_model,
+                    "model_profile": "offline_dict",
+                    "chunks": 1,
+                    "from_cache": False,
+                    "applied_glossary": applied_glossary,
+                    "alternatives": dict_hit.alternatives,
+                }
+                yield {"type": "token", "text": dict_hit.primary}
                 yield {"type": "done", "result": result.to_dict()}
                 return
 

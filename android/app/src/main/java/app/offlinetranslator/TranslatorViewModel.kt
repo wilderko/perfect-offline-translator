@@ -38,6 +38,7 @@ import app.offlinetranslator.engine.LocalInferenceEngine
 import app.offlinetranslator.engine.ModelDownloadService
 import app.offlinetranslator.engine.ModelManager
 import app.offlinetranslator.engine.NetworkGuard
+import app.offlinetranslator.engine.OfflineDictionary
 import app.offlinetranslator.engine.OfflineOcrEngine
 import app.offlinetranslator.engine.OfflineSttEngine
 import app.offlinetranslator.engine.OfflineTtsEngine
@@ -254,6 +255,9 @@ class TranslatorViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         bootstrapFirstRunVoiceAndStt(report)
+        viewModelScope.launch(Dispatchers.IO) {
+            OfflineDictionary.getInstance(getApplication())
+        }
     }
 
     fun setThemeMode(mode: AppThemeMode, markOnboarded: Boolean = false) {
@@ -633,7 +637,16 @@ class TranslatorViewModel(app: Application) : AndroidViewModel(app) {
         var newTarget = _ui.value.targetLang
         if (_ui.value.sourceLang == "auto" && text.trim().length >= 3) {
             val d = LanguageDetector.detect(text)
-            if (d.confidence >= 0.35f) {
+            val dictLang = if (d.confidence < 0.45f) {
+                OfflineDictionary.peekLoaded()
+                    ?.detectLanguageForShortTerm(text, newTarget)
+            } else {
+                null
+            }
+            if (dictLang != null) {
+                detCode = dictLang
+                detConf = 0.90f
+            } else if (d.confidence >= 0.35f) {
                 detCode = d.code
                 detConf = d.confidence
                 if (newTarget == d.code) {
@@ -742,7 +755,14 @@ class TranslatorViewModel(app: Application) : AndroidViewModel(app) {
         translateJob?.cancel()
 
         val resolvedSrcCode = if (cur.sourceLang == "auto") {
-            LanguageDetector.detect(raw).code
+            val det = LanguageDetector.detect(raw)
+            if (det.confidence >= 0.45f) {
+                det.code
+            } else {
+                OfflineDictionary.peekLoaded()
+                    ?.detectLanguageForShortTerm(raw, cur.targetLang)
+                    ?: det.code
+            }
         } else {
             cur.sourceLang
         }
@@ -801,6 +821,54 @@ class TranslatorViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         translateJob = viewModelScope.launch {
+            // Instant Offline Dictionary fast-path (<5 ms off UI thread, before model load!)
+            // for neutral isolated words & idioms (prevents 4B single-word latency & lexical drift).
+            var effectiveSrcLang = srcLang
+            if (
+                cur.engineMode == EngineMode.ON_DEVICE_GGUF &&
+                tone.id == "neutral" &&
+                cur.contextNote.isBlank() &&
+                relevantGlossary.isEmpty() &&
+                OfflineDictionary.isEligibleQuery(raw)
+            ) {
+                val dict = withContext(Dispatchers.IO) { OfflineDictionary.getInstance(getApplication()) }
+                if (cur.sourceLang == "auto" && dict != null && LanguageDetector.detect(raw).confidence < 0.45f) {
+                    val refined = withContext(Dispatchers.IO) {
+                        dict.detectLanguageForShortTerm(raw, tgtLang.code)
+                    }
+                    if (refined != null) {
+                        effectiveSrcLang = LanguageCatalog.find(refined)
+                    }
+                }
+                val dictHit = if (dict != null) {
+                    withContext(Dispatchers.IO) {
+                        dict.lookup(raw, effectiveSrcLang.code, tgtLang.code)
+                    }
+                } else null
+                if (dictHit != null) {
+                    val dictLabel = if (cur.uiLang == "sk") "Offline Slovník" else "Offline Dictionary"
+                    val altStyle = if (cur.uiLang == "sk") "Slovník" else "Dictionary"
+                    val hid = db.addHistory(effectiveSrcLang.code, tgtLang.code, tone.id, "", dictLabel, raw, dictHit.primary, 1L)
+                    refreshHistory()
+                    _ui.update {
+                        it.copy(
+                            isTranslating = false,
+                            translatedText = dictHit.primary,
+                            lastTranslatedSource = raw,
+                            detectedLang = if (cur.sourceLang == "auto") effectiveSrcLang.code else null,
+                            appliedGlossaryCount = 0,
+                            alternatives = dictHit.alternatives.map { alt -> AlternativeItem(altStyle, alt) },
+                            nuances = emptyList(),
+                            lastHistoryId = hid,
+                            lastIsFavorite = false,
+                            statusLine = "⚡ 0.00s • $dictLabel (Wiktionary)",
+                            errorMessage = null,
+                        )
+                    }
+                    return@launch
+                }
+            }
+
             if (cur.engineMode == EngineMode.ON_DEVICE_GGUF && (_ui.value.activeModelPath == null || engine.currentLoadedPath == null)) {
                 val loaded = ensureModelLoaded(targetFile = null, isExplicitSwitch = false)
                 if (!loaded) {
@@ -821,13 +889,13 @@ class TranslatorViewModel(app: Application) : AndroidViewModel(app) {
                 EngineMode.ON_DEVICE_GGUF -> effCur.installedModels.firstOrNull { it.path == effCur.activeModelPath }?.name ?: modelLabel
                 EngineMode.PRIVATE_LAN_PC -> effCur.lanModelName.ifBlank { "LAN" }
             }
-            val effTmKey = db.computeTmKey(raw, srcLang.code, tgtLang.code, tone.id, effCur.contextNote, relevantGlossary, effModelLabel)
+            val effTmKey = db.computeTmKey(raw, effectiveSrcLang.code, tgtLang.code, tone.id, effCur.contextNote, relevantGlossary, effModelLabel)
 
             val flow = when (effCur.engineMode) {
                 EngineMode.ON_DEVICE_GGUF -> {
                     val req = PromptRequest(
                         text = promptText,
-                        sourceLang = srcLang,
+                        sourceLang = effectiveSrcLang,
                         targetLang = tgtLang,
                         tone = tone,
                         contextNote = effCur.contextNote,
@@ -840,7 +908,7 @@ class TranslatorViewModel(app: Application) : AndroidViewModel(app) {
                     engine.streamPrivateLanPc(
                         serverBaseUrl = effCur.lanServerUrl,
                         sourceText = raw,
-                        sourceLang = srcLang.code,
+                        sourceLang = effectiveSrcLang.code,
                         targetLang = tgtLang.code,
                         toneId = tone.id,
                         contextNote = effCur.contextNote,

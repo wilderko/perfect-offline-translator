@@ -32,7 +32,16 @@ object LanguageDetector {
         "it" to setOf("il", "lo", "la", "gli", "le", "un", "una", "di", "del", "della", "da", "in", "con", "per", "ma", "che", "chi", "come", "quando", "dove", "perché", "non", "più", "molto", "anche", "tutto", "questo", "sono", "ciao", "grazie"),
         "pl" to setOf("w", "na", "do", "nie", "się", "że", "to", "jest", "są", "być", "jak", "ale", "co", "czy", "dla", "od", "po", "przez", "tak", "też", "już", "tylko", "bardzo", "który", "która", "proszę", "dziękuję", "dzień"),
         "hu" to setOf("az", "és", "hogy", "nem", "is", "egy", "de", "van", "vagy", "volt", "lesz", "már", "még", "csak", "mint", "meg", "ha", "mert", "akkor", "ez", "azt", "nagyon", "igen", "köszönöm"),
-        "pt" to setOf("os", "as", "um", "uma", "de", "do", "da", "em", "no", "na", "por", "para", "com", "mas", "que", "como", "quando", "porque", "não", "sim", "mais", "muito", "também", "você", "obrigado"),
+        "pt" to setOf(
+            "os", "as", "um", "uma", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas",
+            "por", "para", "com", "sem", "mas", "que", "quem", "como", "quando", "onde", "porque",
+            "não", "sim", "mais", "muito", "muita", "muitos", "muitas", "também", "você", "vocês",
+            "obrigado", "obrigada", "olá", "oi", "tudo", "bem", "bom", "boa", "então", "agora",
+            "sempre", "nunca", "aqui", "isso", "isto", "nada", "hoje", "amanhã", "ontem", "fazer",
+            "falar", "saber", "querer", "poder", "ainda", "depois", "antes", "melhor", "pior",
+            "meu", "minha", "seu", "sua", "nosso", "nossa", "pelo", "pela", "eles", "elas", "nós",
+            "está", "estão", "são", "foi", "eram", "tchau", "desculpa",
+        ),
         "nl" to setOf("de", "het", "een", "en", "van", "in", "op", "te", "met", "voor", "is", "zijn", "niet", "ook", "als", "maar", "dat", "die", "dit", "wat", "ik", "jij", "wij", "hebben", "bedankt"),
     )
 

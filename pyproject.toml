@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "perfect-offline-translator"
-version = "1.5.5"
+version = "1.5.6"
 description = "100% offline context-aware neural translator comparable to DeepL and Google Translate"
 readme = "README.md"
 license = { text = "MIT" }
@@ -33,3 +33,6 @@ perfect-offline-translator-hotkey = "offlinetranslator.hotkey_watcher:main"
 
 [tool.setuptools.packages.find]
 include = ["offlinetranslator*"]
+
+[tool.setuptools.package-data]
+offlinetranslator = ["data/*.gz"]

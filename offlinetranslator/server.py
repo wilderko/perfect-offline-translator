@@ -142,6 +142,16 @@ def create_app(
     doc_jobs: dict[str, _DocumentJob] = {}
     doc_jobs_lock = threading.Lock()
 
+    @app.before_request
+    def _touch_desktop_lifecycle() -> None:
+        if (
+            desktop_lifecycle is not None
+            and request.path.startswith("/api/")
+            and request.path != "/api/lifecycle/bye"
+            and hasattr(desktop_lifecycle, "touch")
+        ):
+            desktop_lifecycle.touch()
+
     @app.route("/")
     def index() -> Response:
         return send_from_directory(static_dir, "index.html")

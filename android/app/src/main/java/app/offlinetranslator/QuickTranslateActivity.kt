@@ -64,6 +64,7 @@ import kotlinx.coroutines.withContext
 import app.offlinetranslator.engine.AppRuntime
 import app.offlinetranslator.engine.LanguageCatalog
 import app.offlinetranslator.engine.LanguageDetector
+import app.offlinetranslator.engine.OfflineDictionary
 import app.offlinetranslator.engine.PromptBuilder
 import app.offlinetranslator.engine.PromptRequest
 import app.offlinetranslator.engine.StreamEvent
@@ -185,6 +186,36 @@ private fun QuickTranslateOverlay(
         statusText = s.translatingLocal
         activeJob = scope.launch {
             try {
+                // Fast-path: instant 0 ms Offline Dictionary for isolated words & idioms (no model wait!)
+                val dict = withContext(Dispatchers.IO) { OfflineDictionary.getInstance(context) }
+                val effectiveSrcCode = if (detected.confidence >= 0.45f) {
+                    detected.code
+                } else {
+                    withContext(Dispatchers.IO) { dict?.detectLanguageForShortTerm(sourceText, tgtCode) }
+                        ?: detected.code
+                }
+                val srcLang = LanguageCatalog.find(effectiveSrcCode)
+                val tgtLang = LanguageCatalog.find(tgtCode)
+                val glossary = PromptBuilder.relevantGlossary(
+                    sourceText,
+                    AppRuntime.db.activeGlossaryMap(srcLang.code, tgtLang.code),
+                )
+                if (glossary.isEmpty() && OfflineDictionary.isEligibleQuery(sourceText)) {
+                    val dictHit = withContext(Dispatchers.IO) {
+                        dict?.lookup(sourceText, srcLang.code, tgtLang.code)
+                    }
+                    if (dictHit != null) {
+                        translatedText = if (dictHit.alternatives.isNotEmpty()) {
+                            "${dictHit.primary}\n(${dictHit.alternatives.joinToString(", ")})"
+                        } else {
+                            dictHit.primary
+                        }
+                        isLoading = false
+                        statusText = "⚡ 100% Offline • 0.00s • Offline Dictionary"
+                        return@launch
+                    }
+                }
+
                 // Ensure offline LiteRT-LM or GGUF model is loaded in shared AppRuntime
                 if (AppRuntime.inferenceEngine.currentLoadedPath == null) {
                     statusText = s.loadingModel
@@ -207,12 +238,6 @@ private fun QuickTranslateOverlay(
                 }
 
                 statusText = s.translatingLocal
-                val srcLang = LanguageCatalog.find(detected.code)
-                val tgtLang = LanguageCatalog.find(tgtCode)
-                val glossary = PromptBuilder.relevantGlossary(
-                    sourceText,
-                    AppRuntime.db.activeGlossaryMap(srcLang.code, tgtLang.code),
-                )
                 val protected = PromptBuilder.protectInline(sourceText)
                 val req = PromptRequest(
                     text = protected.masked,

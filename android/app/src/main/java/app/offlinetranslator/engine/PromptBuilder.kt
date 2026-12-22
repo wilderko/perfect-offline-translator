@@ -75,12 +75,12 @@ object PromptBuilder {
     }
 
     /**
-     * Canonical Tencent Hy-MT3 / Hy-MT2 prompt & Hunyuan-Dense chat template.
-     * Supports 102 languages including Slovak & Czech, glossary terminology, style, and context.
+     * Canonical Tencent Hy-MT3 / Hy-MT2 user body (without Hunyuan turn delimiters).
+     * Passed directly when the GGUF embeds its own chat template so Llamatik applies it once.
      */
-    private fun buildHyMt3Prompt(req: PromptRequest): String {
+    fun buildHyMt3UserBody(req: PromptRequest): String {
         val tgtName = req.targetLang.nameEn
-        val body = buildString {
+        return buildString {
             if (req.contextNote.isNotBlank() || (req.previousSource.isNotBlank() && req.previousTranslation.isNotBlank())) {
                 appendLine("[Background Information]")
                 if (req.contextNote.isNotBlank()) appendLine(req.contextNote.trim())
@@ -104,6 +104,14 @@ object PromptBuilder {
             append(" Note that you must ONLY output the translated result without any additional explanation:\n\n")
             append(req.text.trim())
         }
+    }
+
+    /**
+     * Canonical Tencent Hy-MT3 / Hy-MT2 prompt & Hunyuan-Dense chat template.
+     * Supports 102 languages including Slovak & Czech, glossary terminology, style, and context.
+     */
+    private fun buildHyMt3Prompt(req: PromptRequest): String {
+        val body = buildHyMt3UserBody(req)
         return "<｜hy_begin▁of▁sentence｜><｜hy_User｜>$body<｜hy_Assistant｜>"
     }
 

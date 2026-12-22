@@ -115,7 +115,7 @@ class OllamaClient:
     def health(self) -> dict[str, Any]:
         """Check if local Ollama daemon is up and return version info."""
         try:
-            with httpx.Client(timeout=3.0) as client:
+            with httpx.Client(timeout=3.0, trust_env=False) as client:
                 r = client.get(f"{self.base_url}/api/version")
                 r.raise_for_status()
                 data = r.json()
@@ -126,7 +126,7 @@ class OllamaClient:
     def list_models(self) -> list[ModelInfo]:
         """Return all models known to local Ollama with offline/cloud classification."""
         try:
-            with httpx.Client(timeout=5.0) as client:
+            with httpx.Client(timeout=5.0, trust_env=False) as client:
                 r = client.get(f"{self.base_url}/api/tags")
                 r.raise_for_status()
                 payload = r.json()
@@ -253,7 +253,7 @@ class OllamaClient:
         pending = ""
 
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self.timeout, trust_env=False) as client:
                 with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as resp:
                     if resp.status_code >= 400:
                         body = resp.read().decode("utf-8", errors="replace")
@@ -324,7 +324,7 @@ class OllamaClient:
         if model_name.lower().endswith(":cloud") or "-cloud" in model_name.lower():
             raise OfflineViolationError("Refusing to pull a cloud-routed model.")
         payload = {"name": model_name, "stream": True}
-        with httpx.Client(timeout=None) as client:
+        with httpx.Client(timeout=None, trust_env=False) as client:
             with client.stream("POST", f"{self.base_url}/api/pull", json=payload) as resp:
                 if resp.status_code == 412:
                     raise OllamaConnectionError(

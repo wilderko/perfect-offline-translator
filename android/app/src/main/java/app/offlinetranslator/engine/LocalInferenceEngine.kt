@@ -68,6 +68,21 @@ class LocalInferenceEngine(private val appContext: Context? = null) {
     private var isLlamaLoaded: Boolean = false
 
     @Volatile
+    private var lastGgufThreads: Int = 4
+
+    @Volatile
+    private var lastGgufMaxTokens: Int = 768
+
+    @Volatile
+    private var lastGgufStreamClean: Boolean = false
+
+    @Volatile
+    private var lastGgufPrompt: String = ""
+
+    @Volatile
+    private var ggufHasModelChatTemplate: Boolean = false
+
+    @Volatile
     private var liteRtEngine: Engine? = null
 
     @Volatile
@@ -100,6 +115,9 @@ class LocalInferenceEngine(private val appContext: Context? = null) {
             }
             isLlamaLoaded = false
         }
+        lastGgufStreamClean = false
+        lastGgufPrompt = ""
+        ggufHasModelChatTemplate = false
         loadedModelPath = null
     }
 
@@ -113,14 +131,17 @@ class LocalInferenceEngine(private val appContext: Context? = null) {
                 try {
                     unloadCurrentLocked()
                     val cores = Runtime.getRuntime().availableProcessors()
-                    val perfThreads = (cores - 2).coerceIn(4, 6)
+                    val perfThreads = detectOptimalCpuThreads(cores)
+                    lastGgufThreads = perfThreads
+                    lastGgufMaxTokens = 768
 
                     if (isLiteRtPath(modelPath)) {
                         return@synchronized loadLiteRtLocked(modelPath, profile, perfThreads)
                     }
 
-                    // Tune llama.cpp for Android RAM budget & flagship ARMv9 cores:
-                    // contextLength=2048 + batchSize=256 cuts KV/scratch RAM in half to prevent Android lmkd kills!
+                    // Tune llama.cpp for Android RAM budget & big/prime ARMv8/v9 performance cores:
+                    // Using only physical performance cores prevents slow LITTLE cores from stalling
+                    // every llama.cpp layer barrier; contextLength=2048 + batchSize=256 keeps RAM lean.
                     try {
                         // Official TranslateGemma / Gemma 3 decoding: near-greedy temperature, no repeat penalty
                         // (repeatPenalty > 1.0 distorts Slavic/German inflection and short phrases).
@@ -144,7 +165,14 @@ class LocalInferenceEngine(private val appContext: Context? = null) {
                         isLlamaLoaded = true
                         loadedModelPath = modelPath
                         loadedProfile = profile
-                        activeBackendLabel = "CPU NEON"
+                        lastGgufStreamClean = false
+                        lastGgufPrompt = ""
+                        ggufHasModelChatTemplate = try {
+                            !LlamaBridge.getModelChatTemplate().isNullOrBlank()
+                        } catch (_: Throwable) {
+                            false
+                        }
+                        activeBackendLabel = "CPU NEON (${perfThreads}T)"
                     }
                     ok
                 } catch (t: Throwable) {
@@ -270,37 +298,82 @@ class LocalInferenceEngine(private val appContext: Context? = null) {
                 val acc = StringBuilder()
                 var tokenCount = 0
 
-                try {
-                    LlamaBridge.generateStream(
-                        prompt,
-                        object : GenStream {
-                            override fun onDelta(text: String) {
-                                if (!cancelled.get() && text.isNotEmpty()) {
-                                    tokenCount++
-                                    acc.append(text)
-                                    trySend(StreamEvent.Token(text))
-                                }
-                            }
+                // Cap maxTokens dynamically for short inputs (prevents runaway single-word decoding)
+                val wordCount = promptReq.text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+                val targetMaxTokens = when {
+                    promptReq.text.length <= 40 && wordCount <= 3 -> 96
+                    promptReq.text.length <= 160 -> 256
+                    else -> 768
+                }
+                if (targetMaxTokens != lastGgufMaxTokens) {
+                    try {
+                        LlamaBridge.updateGenerateParams(
+                            0.05f,
+                            targetMaxTokens,
+                            0.95f,
+                            64,
+                            1.0f,
+                            2048,
+                            lastGgufThreads,
+                            true,
+                            true,
+                            256,
+                            0,
+                        )
+                        lastGgufMaxTokens = targetMaxTokens
+                    } catch (_: Throwable) {
+                    }
+                }
 
-                            override fun onComplete() {
-                                if (!cancelled.get()) {
-                                    val dur = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
-                                    val tps = (tokenCount * 1000.0) / dur
-                                    val cleaned = PromptBuilder.cleanOutput(acc.toString())
-                                    trySend(StreamEvent.Done(cleaned, dur, tps))
-                                }
-                                close()
-                            }
+                // Reuse KV-cache prefix across translations in the same language pair via generateContinueStream:
+                // skips re-prefilling the ~75-token TranslateGemma/LLM instruction header on every word/sentence!
+                val canReuseKvPrefix = loadedProfile != "hymt3" &&
+                    lastGgufStreamClean &&
+                    prompt != lastGgufPrompt
 
-                            override fun onError(message: String) {
-                                if (!cancelled.get()) {
-                                    trySend(StreamEvent.Error(message.ifBlank { "Local inference error." }))
-                                }
-                                close()
-                            }
+                val streamCallback = object : GenStream {
+                    override fun onDelta(text: String) {
+                        if (!cancelled.get() && text.isNotEmpty()) {
+                            tokenCount++
+                            acc.append(text)
+                            trySend(StreamEvent.Token(text))
                         }
-                    )
+                    }
+
+                    override fun onComplete() {
+                        if (!cancelled.get()) {
+                            lastGgufStreamClean = tokenCount > 0
+                            lastGgufPrompt = if (tokenCount > 0) prompt else ""
+                            val dur = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                            val tps = (tokenCount * 1000.0) / dur
+                            val cleaned = PromptBuilder.cleanOutput(acc.toString())
+                            trySend(StreamEvent.Done(cleaned, dur, tps))
+                        } else {
+                            lastGgufStreamClean = false
+                            lastGgufPrompt = ""
+                        }
+                        close()
+                    }
+
+                    override fun onError(message: String) {
+                        lastGgufStreamClean = false
+                        lastGgufPrompt = ""
+                        if (!cancelled.get()) {
+                            trySend(StreamEvent.Error(message.ifBlank { "Local inference error." }))
+                        }
+                        close()
+                    }
+                }
+
+                try {
+                    if (canReuseKvPrefix) {
+                        LlamaBridge.generateContinueStream(prompt, streamCallback)
+                    } else {
+                        LlamaBridge.generateStream(prompt, streamCallback)
+                    }
                 } catch (t: Throwable) {
+                    lastGgufStreamClean = false
+                    lastGgufPrompt = ""
                     if (!cancelled.get()) {
                         trySend(StreamEvent.Error(t.message ?: "On-device GGUF engine error."))
                     }
@@ -508,6 +581,8 @@ class LocalInferenceEngine(private val appContext: Context? = null) {
                     }
                 }
             }
+            lastGgufStreamClean = false
+            lastGgufPrompt = ""
             PromptBuilder.cleanOutput(LlamaBridge.generate(prompt))
         }
     }
@@ -619,9 +694,18 @@ class LocalInferenceEngine(private val appContext: Context? = null) {
     }
 
     private fun buildBestPrompt(req: PromptRequest, profile: String): String {
-        if (profile == "translategemma" || profile == "hymt3") {
-            // Canonical native turn wrapper emitted directly (Gemma 3 / Hunyuan-Dense)
+        if (profile == "translategemma") {
+            // Canonical native turn wrapper emitted directly (Gemma 3)
             return PromptBuilder.buildOnDevicePrompt(req, profile)
+        }
+        if (profile == "hymt3") {
+            // Llamatik's native pre-formatted detector does not recognize <｜hy_begin▁of▁sentence｜>,
+            // so when the GGUF ships its own Hunyuan chat template, pass the plain user body to avoid double-wrapping.
+            return if (ggufHasModelChatTemplate) {
+                PromptBuilder.buildHyMt3UserBody(req)
+            } else {
+                PromptBuilder.buildOnDevicePrompt(req, "hymt3")
+            }
         }
         return try {
             val (sys, usr) = buildSystemAndUserPrompt(req)
@@ -641,6 +725,39 @@ class LocalInferenceEngine(private val appContext: Context? = null) {
 
     companion object {
         private const val TAG = "LocalInferenceEngine"
+
+        internal fun detectOptimalCpuThreads(availableCores: Int): Int {
+            val cores = availableCores.coerceAtLeast(1)
+            val freqs = (0 until cores.coerceAtMost(16)).map { i ->
+                try {
+                    val f = File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
+                    if (f.canRead()) f.readText().trim().toIntOrNull() ?: 0 else 0
+                } catch (_: Throwable) {
+                    0
+                }
+            }
+            return computeOptimalCpuThreads(cores, freqs)
+        }
+
+        internal fun computeOptimalCpuThreads(availableCores: Int, maxFreqKhzPerCore: List<Int>): Int {
+            val cores = availableCores.coerceAtLeast(1)
+            val valid = maxFreqKhzPerCore.filter { it > 0 }
+            if (valid.size >= 4) {
+                val maxF = valid.max()
+                val minF = valid.min()
+                if (maxF > minF) {
+                    val threshold = (maxF * 0.72).toInt()
+                    val perfCores = valid.count { it > minF && it >= threshold }
+                    if (perfCores >= 2) {
+                        return perfCores.coerceIn(2, 4)
+                    }
+                    if (perfCores == 1) {
+                        return 2
+                    }
+                }
+            }
+            return (cores / 2).coerceIn(2, 4).coerceAtMost(cores)
+        }
 
         internal fun stripChatMlForLiteRt(prompt: String): String {
             if (!prompt.contains("<|im_start|>")) return prompt

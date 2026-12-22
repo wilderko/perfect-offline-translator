@@ -52,6 +52,7 @@ jobs:
             "${ICON_ARGS[@]}" \
             --name "${{ matrix.artifact }}" \
             --add-data "static${{ matrix.sep }}static" \
+            --add-data "offlinetranslator/data${{ matrix.sep }}offlinetranslator/data" \
             run_desktop.py
 
       - name: Smoke-test compiled binary
@@ -69,6 +70,7 @@ jobs:
             --icon "assets/icon.ico" `
             --name "PerfectOfflineTranslator" `
             --add-data "static;static" `
+            --add-data "offlinetranslator/data;offlinetranslator/data" `
             run_desktop.py
 
           $stage = "dist/Perfect-Offline-Translator-Portable"
@@ -105,6 +107,7 @@ jobs:
             --icon "assets/icon.icns" \
             --osx-bundle-identifier "app.offlinetranslator.desktop" \
             --add-data "static:static" \
+            --add-data "offlinetranslator/data:offlinetranslator/data" \
             run_desktop.py
 
           APP_BUNDLE="dist/Perfect Offline Translator.app"
