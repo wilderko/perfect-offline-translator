@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.5.7 (2026-12-23)
+
+### Added
+- **📄 Document Source / OCR & Side-by-Side Comparison View (Desktop)** — thanks to [@marian001](https://github.com/marian001) ([#6](https://github.com/wilderko/perfect-offline-translator/pull/6)):
+  - Added a **Translation / Original (or Recognized text OCR) / Side by side** view switch above translated document previews across `.pdf` (text & scanned OCR), `.epub`, `.docx`, `.odt`, `.srt`/`.vtt`, `.txt`/`.md`, and images.
+  - Copy automatically copies the active view (original/OCR text in Source view, translated text in Translation/Side-by-side view), and view preference is persisted locally.
+- **🔔 Opt-In Desktop Update Check on Start (OFF by default)** — thanks to [@elkojo](https://github.com/elkojo) ([#7](https://github.com/wilderko/perfect-offline-translator/pull/7)):
+  - Added an opt-in **Check for updates on start** toggle in Settings (strictly **OFF by default**, strictly blocked by **Offline Network Lockdown**, makes at most one anonymous GET per run to GitHub Releases with zero user data, and shows a dismissible banner linking to the release page).
+
+### Fixed
+- **🐧 Linux Frozen Binary Browser & Child Process Launch (`LD_LIBRARY_PATH` / glibc)** — thanks to [@marian001](https://github.com/marian001) ([#2](https://github.com/wilderko/perfect-offline-translator/pull/2)):
+  - Restores the host's original `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH` via `system_env()` when launching system browsers, the `Ctrl+C+C` popup, and `ollama serve` from one-file PyInstaller builds — fixing silent browser launch failures on Ubuntu 24.04 / Pop!_OS 24.04 and older-glibc distros.
+- **🎨 Browser Extension Toolbar Popup Theme Support** — thanks to [@elkojo](https://github.com/elkojo) ([#8](https://github.com/wilderko/perfect-offline-translator/pull/8)):
+  - The Chrome/Brave/Edge/Firefox toolbar popup now respects the selected **Carbon (OLED)**, **Snow (Light)**, or **Neon Cypherpunk** theme immediately without dark flash.
+
 ## v1.5.6 (2026-12-22)
 
 ### Fixed

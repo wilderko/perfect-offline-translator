@@ -382,6 +382,8 @@ class TestDocumentReader(unittest.TestCase):
             self.assertEqual(tr.output_filename, "book_sk.epub")
             self.assertEqual(tr.mime_type, "application/epub+zip")
             self.assertEqual(tr.units_translated, 2)
+            self.assertTrue(tr.source_preview_text)
+            self.assertEqual(len(tr.preview_pairs), 2)
 
             with zipfile.ZipFile(io.BytesIO(tr.output_bytes), "r") as zout:
                 infos = zout.infolist()
