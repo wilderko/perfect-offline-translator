@@ -523,8 +523,13 @@
       }, 1000);
 
       let port = null;
+      let clientKeepalive = null;
       const cleanup = () => {
         clearInterval(elapsedTimer);
+        if (clientKeepalive) {
+          clearInterval(clientKeepalive);
+          clientKeepalive = null;
+        }
         if (port) {
           try { port.disconnect(); } catch (_) {}
           port = null;
@@ -565,59 +570,96 @@
         copyBtn.disabled = !currentTranslation;
       };
 
+      const startPortStream = (attempt) => {
+        port = API.runtime.connect({ name: "pot-translate-stream" });
+        // Incoming port messages from content -> background reset Firefox MV3's
+        // non-persistent event page idle timer during long local model responses.
+        clientKeepalive = setInterval(() => {
+          if (finished || !port || cardEl !== card || seq !== requestSeq) {
+            if (clientKeepalive) {
+              clearInterval(clientKeepalive);
+              clientKeepalive = null;
+            }
+            return;
+          }
+          try {
+            port.postMessage({ type: "keepalive" });
+          } catch (_) {}
+        }, 5000);
+        port.onMessage.addListener((ev) => {
+          if (!ev || finished || !cardEl || cardEl !== card || seq !== requestSeq) return;
+          if (ev.type === "ping") return;
+          if (ev.type === "status" || ev.type === "meta") {
+            if (ev.resolvedTarget && ev.resolvedTarget !== select.value) {
+              select.value = ev.resolvedTarget;
+              currentTarget = ev.resolvedTarget;
+            }
+            if (ev.model) activeModel = ev.model;
+            if (ev.source_lang) activeSrcCode = ev.source_lang;
+            if (ev.base) {
+              try {
+                const hostPort = new URL(ev.base).host;
+                meta.textContent = `${hostPort}${activeModel ? ` • ${activeModel}` : ""} • 0 cloud bytes`;
+              } catch (_) {}
+            }
+            return;
+          }
+          if (ev.type === "token" && typeof ev.text === "string") {
+            if (!receivedFirstToken) {
+              receivedFirstToken = true;
+              clearInterval(elapsedTimer);
+              currentTranslation = "";
+            }
+            currentTranslation += ev.text;
+            outBox.textContent = currentTranslation;
+            return;
+          }
+          if (ev.type === "done") {
+            finish(ev.result || {}, ev.resolvedTarget, ev.base);
+            return;
+          }
+          if (ev.type === "error") {
+            fail(ev.error);
+          }
+        });
+        port.onDisconnect.addListener(() => {
+          if (clientKeepalive) {
+            clearInterval(clientKeepalive);
+            clientKeepalive = null;
+          }
+          port = null;
+          if (!finished && cardEl === card && seq === requestSeq) {
+            // If the background event page was unloading right as we connected,
+            // transparently reconnect once before surfacing an error.
+            if (!receivedFirstToken && attempt < 1) {
+              setTimeout(() => {
+                if (!finished && cardEl === card && seq === requestSeq) {
+                  try {
+                    startPortStream(attempt + 1);
+                  } catch (err) {
+                    fail((err && err.message) || "Extension communication error.");
+                  }
+                }
+              }, 150);
+              return;
+            }
+            const lastErr = !HAS_BROWSER && chrome.runtime && chrome.runtime.lastError
+              ? chrome.runtime.lastError.message
+              : "";
+            fail(lastErr || "Connection to local translator closed before completion. Try Retry or switch to translategemma:4b in popup.");
+          }
+        });
+        port.postMessage({
+          text,
+          targetLang,
+          explicitTarget: !!explicitTarget,
+          model: cfg.model || "",
+        });
+      };
+
       try {
         if (API.runtime && API.runtime.connect) {
-          port = API.runtime.connect({ name: "pot-translate-stream" });
-          port.onMessage.addListener((ev) => {
-            if (!ev || finished || !cardEl || cardEl !== card || seq !== requestSeq) return;
-            if (ev.type === "ping") return;
-            if (ev.type === "status" || ev.type === "meta") {
-              if (ev.resolvedTarget && ev.resolvedTarget !== select.value) {
-                select.value = ev.resolvedTarget;
-                currentTarget = ev.resolvedTarget;
-              }
-              if (ev.model) activeModel = ev.model;
-              if (ev.source_lang) activeSrcCode = ev.source_lang;
-              if (ev.base) {
-                try {
-                  const hostPort = new URL(ev.base).host;
-                  meta.textContent = `${hostPort}${activeModel ? ` • ${activeModel}` : ""} • 0 cloud bytes`;
-                } catch (_) {}
-              }
-              return;
-            }
-            if (ev.type === "token" && typeof ev.text === "string") {
-              if (!receivedFirstToken) {
-                receivedFirstToken = true;
-                clearInterval(elapsedTimer);
-                currentTranslation = "";
-              }
-              currentTranslation += ev.text;
-              outBox.textContent = currentTranslation;
-              return;
-            }
-            if (ev.type === "done") {
-              finish(ev.result || {}, ev.resolvedTarget, ev.base);
-              return;
-            }
-            if (ev.type === "error") {
-              fail(ev.error);
-            }
-          });
-          port.onDisconnect.addListener(() => {
-            if (!finished && cardEl === card && seq === requestSeq) {
-              const lastErr = !HAS_BROWSER && chrome.runtime && chrome.runtime.lastError
-                ? chrome.runtime.lastError.message
-                : "";
-              fail(lastErr || "Connection to local translator closed before completion. Try Retry or switch to translategemma:4b in popup.");
-            }
-          });
-          port.postMessage({
-            text,
-            targetLang,
-            explicitTarget: !!explicitTarget,
-            model: cfg.model || "",
-          });
+          startPortStream(0);
           return;
         }
       } catch (err) {

@@ -22,8 +22,11 @@ const VALID_MODEL_RE = /^[A-Za-z0-9._:/-]{1,120}$/;
 const VALID_TONES = new Set(["neutral", "formal", "informal", "business", "technical", "legal", "creative"]);
 const MAX_TEXT_CHARS = 5000;
 const FALLBACK_PORTS = [8765, 8766, 8767, 8768, 8769, 18765, 18766];
+const KEEPALIVE_INTERVAL_MS = 5000;
 let lastDiscoveredBase = null;
 let lastDiscoveredAt = 0;
+let activeWorkCount = 0;
+let activeKeepaliveTimer = null;
 
 function persistDiscoveredUrl(url) {
   try {
@@ -38,6 +41,44 @@ function persistDiscoveredUrl(url) {
 
 const HAS_BROWSER = typeof browser !== "undefined" && !!browser.runtime;
 const API = HAS_BROWSER ? browser : chrome;
+
+// Keep Firefox MV3 event page & Chrome MV3 service worker alive strictly while
+// an active local translation or TTS request is in flight (zero drain when idle).
+function touchBackgroundLifecycle() {
+  try {
+    if (HAS_BROWSER && browser.runtime && browser.runtime.getPlatformInfo) {
+      const p = browser.runtime.getPlatformInfo();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } else if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getPlatformInfo) {
+      chrome.runtime.getPlatformInfo(() => {
+        void (chrome.runtime && chrome.runtime.lastError);
+      });
+    }
+  } catch (_) {}
+}
+
+function beginBackgroundWork() {
+  activeWorkCount += 1;
+  touchBackgroundLifecycle();
+  if (!activeKeepaliveTimer) {
+    activeKeepaliveTimer = setInterval(() => {
+      if (activeWorkCount <= 0) {
+        clearInterval(activeKeepaliveTimer);
+        activeKeepaliveTimer = null;
+        return;
+      }
+      touchBackgroundLifecycle();
+    }, KEEPALIVE_INTERVAL_MS);
+  }
+}
+
+function endBackgroundWork() {
+  activeWorkCount = Math.max(0, activeWorkCount - 1);
+  if (activeWorkCount === 0 && activeKeepaliveTimer) {
+    clearInterval(activeKeepaliveTimer);
+    activeKeepaliveTimer = null;
+  }
+}
 
 function normalizeLoopbackOrigin(raw) {
   try {
@@ -215,6 +256,7 @@ async function ensureContentScript(tabId) {
 
 function setupContextMenu() {
   try {
+    if (!API.contextMenus || !API.contextMenus.create) return;
     const createMenu = () => {
       try {
         API.contextMenus.create(
@@ -240,46 +282,50 @@ function setupContextMenu() {
   } catch (_) {}
 }
 
-API.runtime.onInstalled.addListener(setupContextMenu);
-if (API.runtime.onStartup) {
+if (API.runtime && API.runtime.onInstalled) {
+  API.runtime.onInstalled.addListener(setupContextMenu);
+}
+if (API.runtime && API.runtime.onStartup) {
   API.runtime.onStartup.addListener(setupContextMenu);
 }
 
-API.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== "pot-offline-translate") return;
-  const text = (info.selectionText || "").trim().slice(0, MAX_TEXT_CHARS);
-  if (!text) return;
+if (API.contextMenus && API.contextMenus.onClicked) {
+  API.contextMenus.onClicked.addListener(async (info, tab) => {
+    if (info.menuItemId !== "pot-offline-translate") return;
+    const text = (info.selectionText || "").trim().slice(0, MAX_TEXT_CHARS);
+    if (!text) return;
 
-  if (tab && typeof tab.id === "number" && tab.id >= 0) {
-    try {
-      await sendTabMessage(tab.id, {
-        type: "POT_SHOW_TRANSLATION",
-        text,
-      });
-      return;
-    } catch (_) {
-      // In activeTab mode (Chrome Web Store), inject content script on demand via user gesture
-      if (await ensureContentScript(tab.id)) {
-        try {
-          await sendTabMessage(tab.id, {
-            type: "POT_SHOW_TRANSLATION",
-            text,
-          });
-          return;
-        } catch (_) {}
+    if (tab && typeof tab.id === "number" && tab.id >= 0) {
+      try {
+        await sendTabMessage(tab.id, {
+          type: "POT_SHOW_TRANSLATION",
+          text,
+        });
+        return;
+      } catch (_) {
+        // In activeTab mode (Chrome Web Store), inject content script on demand via user gesture
+        if (await ensureContentScript(tab.id)) {
+          try {
+            await sendTabMessage(tab.id, {
+              type: "POT_SHOW_TRANSLATION",
+              text,
+            });
+            return;
+          } catch (_) {}
+        }
+        // Content script unavailable (e.g. PDF viewer or restricted browser page):
+        // fall back cleanly to opening the local Perfect Offline Translator web app.
       }
-      // Content script unavailable (e.g. PDF viewer or restricted browser page):
-      // fall back cleanly to opening the local Perfect Offline Translator web app.
     }
-  }
 
-  try {
-    const cfg = await getConfig();
-    const base = getValidatedBaseUrl(cfg);
-    const qs = new URLSearchParams({ quick: "1", text: text.slice(0, 3500) });
-    await openLoopbackTab(`${base}/?${qs.toString()}`);
-  } catch (_) {}
-});
+    try {
+      const cfg = await getConfig();
+      const base = getValidatedBaseUrl(cfg);
+      const qs = new URLSearchParams({ quick: "1", text: text.slice(0, 3500) });
+      await openLoopbackTab(`${base}/?${qs.toString()}`);
+    } catch (_) {}
+  });
+}
 
 if (API.commands && API.commands.onCommand) {
   API.commands.onCommand.addListener(async (command, tab) => {
@@ -360,6 +406,11 @@ async function handleMessage(msg, sender) {
     return { ok: false, error: "Untrusted message sender." };
   }
 
+  if (msg.type === "POT_KEEPALIVE") {
+    touchBackgroundLifecycle();
+    return { ok: true };
+  }
+
   const cfg = await getConfig();
 
   if (msg.type === "POT_HEALTH") {
@@ -391,6 +442,7 @@ async function handleMessage(msg, sender) {
 
   if (msg.type === "POT_TRANSLATE") {
     let base = DEFAULT_CFG.serverUrl;
+    beginBackgroundWork();
     try {
       const text = typeof msg.text === "string" ? msg.text.trim().slice(0, MAX_TEXT_CHARS) : "";
       if (!text) return { ok: false, error: "Empty text." };
@@ -429,11 +481,14 @@ async function handleMessage(msg, sender) {
       return { ok: true, data, resolvedTarget: targetLang, base };
     } catch (err) {
       return { ok: false, error: formatFetchError(err, base) };
+    } finally {
+      endBackgroundWork();
     }
   }
 
   if (msg.type === "POT_SPEAK") {
     let base = DEFAULT_CFG.serverUrl;
+    beginBackgroundWork();
     try {
       const text = typeof msg.text === "string" ? msg.text.trim().slice(0, MAX_TEXT_CHARS) : "";
       if (!text) return { ok: false, error: "Empty text." };
@@ -453,6 +508,8 @@ async function handleMessage(msg, sender) {
       return { ok: true, audioBase64 };
     } catch (err) {
       return { ok: false, error: (err && err.message) || "Offline TTS unavailable" };
+    } finally {
+      endBackgroundWork();
     }
   }
 
@@ -542,12 +599,18 @@ if (API.runtime && API.runtime.onConnect) {
 
     port.onMessage.addListener(async (msg) => {
       if (disconnected || !msg) return;
+      if (msg.type === "keepalive") {
+        touchBackgroundLifecycle();
+        safePost({ type: "ping" });
+        return;
+      }
       if (activeCtrl) {
         try { activeCtrl.abort(); } catch (_) {}
       }
       const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
       activeCtrl = ctrl;
-      const keepalive = setInterval(() => safePost({ type: "ping" }), 10000);
+      beginBackgroundWork();
+      const keepalive = setInterval(() => safePost({ type: "ping" }), KEEPALIVE_INTERVAL_MS);
       const timeoutId = ctrl ? setTimeout(() => ctrl.abort(), 300000) : null;
       let base = DEFAULT_CFG.serverUrl;
 
@@ -686,6 +749,7 @@ if (API.runtime && API.runtime.onConnect) {
         }
       } finally {
         clearInterval(keepalive);
+        endBackgroundWork();
         if (timeoutId) clearTimeout(timeoutId);
         if (activeCtrl === ctrl) activeCtrl = null;
       }

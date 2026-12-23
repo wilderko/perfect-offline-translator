@@ -14,6 +14,9 @@
   - Restores the host's original `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH` via `system_env()` when launching system browsers, the `Ctrl+C+C` popup, and `ollama serve` from one-file PyInstaller builds — fixing silent browser launch failures on Ubuntu 24.04 / Pop!_OS 24.04 and older-glibc distros.
 - **🎨 Browser Extension Toolbar Popup Theme Support** — thanks to [@elkojo](https://github.com/elkojo) ([#8](https://github.com/wilderko/perfect-offline-translator/pull/8)):
   - The Chrome/Brave/Edge/Firefox toolbar popup now respects the selected **Carbon (OLED)**, **Snow (Light)**, or **Neon Cypherpunk** theme immediately without dark flash.
+- **🦊 Firefox MV3 Event-Page Lifecycle Fix for In-Page Selection Translation** — thanks to [@Mato-Z](https://github.com/Mato-Z) ([#9](https://github.com/wilderko/perfect-offline-translator/issues/9)):
+  - Keeps the Firefox MV3 non-persistent background event page (and Chrome MV3 service worker) alive strictly while a local streaming or one-shot translation/TTS request is in flight (`runtime.getPlatformInfo()` + incoming content-to-background port keepalive heartbeats + transparent one-time wake-up reconnect), then stops all keepalive timers cleanly once idle.
+  - Fixed Chrome Web Store and Firefox AMO extension packaging (`scripts/build_desktop_packages.py`) to emit the clean release version (`1.5.7`) instead of a stale `.3` hotfix suffix.
 
 ## v1.5.6 (2026-12-22)
 

@@ -251,8 +251,13 @@
     }, 1000);
 
     let port = null;
+    let clientKeepalive = null;
     const cleanup = () => {
       clearInterval(timer);
+      if (clientKeepalive) {
+        clearInterval(clientKeepalive);
+        clientKeepalive = null;
+      }
       if (port) {
         try { port.disconnect(); } catch (_) {}
         port = null;
@@ -283,6 +288,18 @@
     try {
       if (API.runtime && API.runtime.connect) {
         port = API.runtime.connect({ name: "pot-translate-stream" });
+        clientKeepalive = setInterval(() => {
+          if (done || !port) {
+            if (clientKeepalive) {
+              clearInterval(clientKeepalive);
+              clientKeepalive = null;
+            }
+            return;
+          }
+          try {
+            port.postMessage({ type: "keepalive" });
+          } catch (_) {}
+        }, 5000);
         port.onMessage.addListener((ev) => {
           if (!ev || done) return;
           if (ev.type === "ping" || ev.type === "status" || ev.type === "meta") return;
