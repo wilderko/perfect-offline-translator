@@ -42,7 +42,7 @@ def fetch_latest_release(timeout: float = 5.0) -> dict[str, Any]:
         data = r.json()
     tag = str(data.get("tag_name") or "")
     url = str(data.get("html_url") or RELEASES_PAGE)
-    if not url.startswith("https://github.com/"):
+    if not url.startswith("https://github.com/wilderko/perfect-offline-translator/"):
         url = RELEASES_PAGE
     return {"tag": tag, "url": url}
 

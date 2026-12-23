@@ -337,8 +337,20 @@
                 <a id="doc-download-link" class="btn btn-primary" href="#" download data-i18n="download_doc">Download translated file</a>
               </div>
             </div>
+            <div id="doc-view-switch" class="doc-view-switch" role="tablist">
+              <button type="button" class="doc-view-btn active" role="tab" data-doc-view="translated" data-i18n="doc_view_translated">Translation</button>
+              <button type="button" class="doc-view-btn" role="tab" data-doc-view="source" id="doc-view-source-btn">Original</button>
+              <button type="button" class="doc-view-btn" role="tab" data-doc-view="side" data-i18n="doc_view_side">Side by side</button>
+            </div>
             <div id="doc-preview-notice" class="muted small hidden" style="margin-bottom:0.5rem;"></div>
             <pre id="doc-preview" class="doc-preview"></pre>
+            <div id="doc-compare" class="doc-compare hidden">
+              <div class="doc-compare-head">
+                <div id="doc-compare-head-source"></div>
+                <div data-i18n="doc_view_translated">Translation</div>
+              </div>
+              <div id="doc-compare-body" class="doc-compare-body"></div>
+            </div>
           </div>
         </div>
       </section>

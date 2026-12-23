@@ -48,6 +48,11 @@
       reader_title: "🔊 Offline čítačka dokumentu (PDF / hlas)",
       reader_export_wav: "💾 Uložiť .wav",
       doc_done: "Dokument je preložený",
+      doc_view_translated: "Preklad",
+      doc_view_source: "Originál",
+      doc_view_source_ocr: "Rozpoznaný text (OCR)",
+      doc_view_side: "Vedľa seba",
+      copied_source: "Text skopírovaný do schránky",
       download_doc: "Stiahnuť preložený súbor",
       glossary_title: "Slovník pojmov (Glosár)",
       glossary_sub: "Vynúťte presný preklad odborných výrazov, firemných názvov alebo terminológie — rovnako ako v DeepL Glossary.",
@@ -179,6 +184,11 @@
       reader_title: "🔊 Offline Document Voice Reader",
       reader_export_wav: "💾 Save .wav",
       doc_done: "Document translated",
+      doc_view_translated: "Translation",
+      doc_view_source: "Original",
+      doc_view_source_ocr: "Recognized text (OCR)",
+      doc_view_side: "Side by side",
+      copied_source: "Copied text to clipboard",
       download_doc: "Download translated file",
       glossary_title: "Terminology Glossary",
       glossary_sub: "Enforce exact translations for technical terms, product names, or domain vocabulary — just like DeepL Glossary.",
@@ -296,6 +306,8 @@
     selectedDocFile: null,
     lastDocJobId: null,
     lastDocTargetLang: "sk",
+    docJob: null,
+    docView: localStorage.getItem("ll_doc_view") || "translated",
     reader: {
       filename: "",
       sections: [],
@@ -460,6 +472,7 @@
     populateTones();
     renderPresets();
     updateCounts();
+    renderDocResult();
     renderModels();
     updateDocSummary();
   }
@@ -992,6 +1005,85 @@
     $("doc-filesize").textContent = ` (${(file.size / 1024).toFixed(1)} KB)`;
     $("doc-selected-bar").classList.remove("hidden");
     $("doc-result-wrap").classList.add("hidden");
+    state.docJob = null;
+  }
+
+  function docTruncationNotice(shown, total, isSource) {
+    const s = shown.toLocaleString();
+    const tot = (total || 0).toLocaleString();
+    if (isSource) {
+      return state.uiLang === "sk"
+        ? `Zobrazených prvých ${s} z ${tot} znakov pôvodného textu.`
+        : `Showing first ${s} of ${tot} characters of the source text.`;
+    }
+    return state.uiLang === "sk"
+      ? `Zobrazených prvých ${s} z ${tot} znakov — kompletný preklad získate kliknutím na Stiahnuť.`
+      : `Showing first ${s} of ${tot} characters — click Download for the full file.`;
+  }
+
+  // Shows the finished document as translation, source (OCR output for scans) or both side by side.
+  function renderDocResult() {
+    const job = state.docJob;
+    if (!job) return;
+    const srcLabel = t(job.source_ocr_used ? "doc_view_source_ocr" : "doc_view_source");
+    $("doc-view-source-btn").textContent = srcLabel;
+    $("doc-compare-head-source").textContent = srcLabel;
+
+    const pairs = Array.isArray(job.preview_pairs) ? job.preview_pairs : [];
+    const hasSource = !!job.source_preview_text;
+    document.querySelector('[data-doc-view="source"]').disabled = !hasSource;
+    document.querySelector('[data-doc-view="side"]').disabled = !pairs.length;
+    let view = state.docView;
+    if ((view === "source" && !hasSource) || (view === "side" && !pairs.length)) view = "translated";
+    document.querySelectorAll("[data-doc-view]").forEach((b) => {
+      const on = b.getAttribute("data-doc-view") === view;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+
+    const pre = $("doc-preview");
+    const cmp = $("doc-compare");
+    pre.classList.toggle("hidden", view === "side");
+    cmp.classList.toggle("hidden", view !== "side");
+    const notices = [];
+    if (view === "side") {
+      const body = $("doc-compare-body");
+      body.textContent = "";
+      pairs.forEach(([src, tgt]) => {
+        const row = document.createElement("div");
+        row.className = "doc-compare-row";
+        [src, tgt].forEach((txt) => {
+          const cell = document.createElement("div");
+          cell.className = "doc-compare-cell";
+          cell.textContent = txt || "";
+          row.appendChild(cell);
+        });
+        body.appendChild(row);
+      });
+      const shownTgt = pairs.reduce((n, p) => n + (p[1] || "").length, 0);
+      if (job.preview_pairs_truncated) {
+        notices.push(docTruncationNotice(shownTgt, job.total_chars, false));
+      }
+    } else if (view === "source") {
+      pre.textContent = job.source_preview_text || "";
+      if (job.source_preview_truncated) {
+        notices.push(docTruncationNotice((job.source_preview_text || "").length, job.source_total_chars, true));
+      }
+    } else {
+      pre.textContent = job.preview_text || "";
+      if (job.preview_truncated) {
+        notices.push(docTruncationNotice((job.preview_text || "").length, job.total_chars, false));
+      }
+    }
+    const noticeEl = $("doc-preview-notice");
+    noticeEl.textContent = notices.join(" ");
+    noticeEl.classList.toggle("hidden", !notices.length);
+  }
+
+  function setDocView(view) {
+    state.docView = view;
+    localStorage.setItem("ll_doc_view", view);
+    renderDocResult();
   }
 
   async function startDocumentTranslation() {
@@ -1042,20 +1134,8 @@
         $("doc-result-meta").textContent = `${job.output_filename} • ${job.source_lang} → ${job.target_lang} • ${job.units_translated} ${unitLbl} • ${job.model}`;
         $("doc-download-link").href = `/api/documents/jobs/${jobId}/download`;
         $("doc-download-link").setAttribute("download", job.output_filename);
-        $("doc-preview").textContent = job.preview_text || "";
-        const noticeEl = $("doc-preview-notice");
-        if (noticeEl) {
-          if (job.preview_truncated) {
-            noticeEl.textContent =
-              state.uiLang === "sk"
-                ? `Zobrazených prvých ${(job.preview_text || "").length.toLocaleString()} z ${(job.total_chars || 0).toLocaleString()} znakov — kompletný preklad získate kliknutím na Stiahnuť.`
-                : `Showing first ${(job.preview_text || "").length.toLocaleString()} of ${(job.total_chars || 0).toLocaleString()} characters — click Download for the full file.`;
-            noticeEl.classList.remove("hidden");
-          } else {
-            noticeEl.textContent = "";
-            noticeEl.classList.add("hidden");
-          }
-        }
+        state.docJob = job;
+        renderDocResult();
         showToast(state.uiLang === "sk" ? "Dokument preložený!" : "Document translated!");
       } else if (job.status === "error") {
         $("start-doc-btn").disabled = false;
@@ -2936,15 +3016,21 @@
     loadHistory();
     showToast(state.uiLang === "sk" ? "Pamäť prekladov vyčistená" : "Translation Memory cleared");
   });
+  document.querySelectorAll("[data-doc-view]").forEach((b) => {
+    b.addEventListener("click", () => setDocView(b.getAttribute("data-doc-view")));
+  });
   const docCopyBtn = $("doc-copy-btn");
   if (docCopyBtn) {
     docCopyBtn.addEventListener("click", async () => {
-      const txt = $("doc-preview")?.textContent || "";
+      // Copies what is shown: the source in the Original view, otherwise the translation.
+      const job = state.docJob;
+      const wantSource = !!job && state.docView === "source" && !!job.source_preview_text;
+      const txt = (job ? (wantSource ? job.source_preview_text : job.preview_text) : $("doc-preview")?.textContent) || "";
       if (!txt) return;
       try {
         suppressSelfCopy(txt);
         await navigator.clipboard.writeText(txt);
-        showToast(t("copied"));
+        showToast(t(wantSource ? "copied_source" : "copied"));
       } catch (_) {
         showToast(state.uiLang === "sk" ? "Skopírovanie zlyhalo" : "Copy failed");
       }
