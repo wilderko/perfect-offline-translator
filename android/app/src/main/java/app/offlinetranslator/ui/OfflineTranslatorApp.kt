@@ -2492,6 +2492,21 @@ private fun ModelsTab(
         }
 
         // Website, Open-Source & Donate Card
+        val appVersion = remember(context) {
+            runCatching {
+                val pm = context.packageManager
+                val info = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(
+                        context.packageName,
+                        android.content.pm.PackageManager.PackageInfoFlags.of(0),
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(context.packageName, 0)
+                }
+                info.versionName?.takeIf { it.isNotBlank() }
+            }.getOrNull() ?: "1.5.8"
+        }
         Card(
             shape = RoundedCornerShape(12.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -2500,7 +2515,7 @@ private fun ModelsTab(
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Perfect Offline Translator v1.4.0", fontWeight = FontWeight.Bold)
+                Text("Perfect Offline Translator v$appVersion", fontWeight = FontWeight.Bold)
                 Text(
                     ProjectLinks.WEBSITE_URL,
                     style = MaterialTheme.typography.bodySmall,

@@ -162,6 +162,9 @@ class TestRealtimeDesktopGuiAndExtensionFeatures(unittest.TestCase):
         self.assertIn(".service.OfflineTranslationService", manifest)
         gradle = (ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
         self.assertIn("aidl = true", gradle)
+        app_kt = (ROOT / "android/app/src/main/java/app/offlinetranslator/ui/OfflineTranslatorApp.kt").read_text(encoding="utf-8")
+        self.assertNotIn("Perfect Offline Translator v1.4.0", app_kt)
+        self.assertIn("info.versionName", app_kt)
 
 
 if __name__ == "__main__":
