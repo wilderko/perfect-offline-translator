@@ -463,7 +463,8 @@ def _open_app_window(url: str) -> None:
             proc = subprocess.Popen([browser, f"--app={url}"], **popen_kwargs)
             if sys_name in ("Darwin", "Linux"):
                 time.sleep(0.25)
-                if proc.poll() not in (None, 0):
+                rc = proc.poll()
+                if isinstance(rc, int) and rc != 0:
                     continue
             if sys_name == "Linux":
                 _sync_linux_desktop_wm_class(browser)

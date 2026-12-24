@@ -112,8 +112,9 @@ class TestLinuxDesktopAndInstallerFixes(unittest.TestCase):
         self.assertIn("detect_startup_wm_class", linux_sh)
         self.assertIn("translategemma:4b", linux_sh)
         self.assertNotIn("translategemma:12b", linux_sh)
-        res = subprocess.run(["bash", "-n", str(ROOT / "linux" / "install.sh")], capture_output=True, text=True)
-        self.assertEqual(res.returncode, 0, res.stderr)
+        if os.name != "nt":
+            res = subprocess.run(["bash", "-n", str(ROOT / "linux" / "install.sh")], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
 
         wf = (ROOT / ".github" / "workflows" / "release-desktop.yml").read_text(encoding="utf-8")
         self.assertIn("os: ubuntu-22.04", wf)

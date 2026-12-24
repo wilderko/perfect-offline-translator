@@ -41,6 +41,7 @@ class TestBrowserLaunchEnvironment(unittest.TestCase):
                 mock.patch("platform.system", return_value="Linux"), \
                 mock.patch("shutil.which", side_effect=lambda n: "/usr/bin/brave-browser" if n == "brave-browser" else None), \
                 mock.patch("subprocess.Popen") as popen:
+            popen.return_value.poll.return_value = None
             launch()
         popen.assert_called_once()
         return popen.call_args.kwargs["env"]
