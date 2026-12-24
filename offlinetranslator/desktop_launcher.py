@@ -310,14 +310,22 @@ def _find_system_ollama_binary() -> str | None:
             if cand.is_file() and os.access(cand, os.X_OK):
                 return str(cand)
     else:
-        for cand in (
-            Path.home() / ".local" / "bin" / "ollama",
-            Path.home() / ".local" / "lib" / "ollama" / "bin" / "ollama",
+        candidates_linux: list[Path] = []
+        try:
+            home = Path.home()
+            candidates_linux.extend([
+                home / ".local" / "bin" / "ollama",
+                home / ".local" / "lib" / "ollama" / "bin" / "ollama",
+            ])
+        except RuntimeError:
+            pass
+        candidates_linux.extend([
             Path("/usr/local/bin/ollama"),
             Path("/usr/bin/ollama"),
             Path("/opt/ollama/bin/ollama"),
             Path("/snap/bin/ollama"),
-        ):
+        ])
+        for cand in candidates_linux:
             if cand.is_file() and os.access(cand, os.X_OK):
                 return str(cand)
     return None
@@ -387,7 +395,10 @@ def _sync_linux_desktop_wm_class(browser_path: str, desktop_file: Path | None = 
     wm_class = _chromium_startup_wm_class(browser_path)
     if not wm_class:
         return False
-    target = desktop_file or (Path.home() / ".local" / "share" / "applications" / "app.offlinetranslator.desktop")
+    try:
+        target = desktop_file or (Path.home() / ".local" / "share" / "applications" / "app.offlinetranslator.desktop")
+    except RuntimeError:
+        return False
     if not target.is_file():
         return False
     try:
