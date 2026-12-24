@@ -220,6 +220,49 @@
     globalThis.potSendMessage({ type: "POT_OPEN_APP", text: txt }).catch(() => {});
   });
 
+  if ($("translate-page-btn")) {
+    $("translate-page-btn").addEventListener("click", async () => {
+      const msgEl = $("saved-msg");
+      const scope = $("page-scope") ? $("page-scope").value : "main";
+      const modelChoice = $("model-select") ? $("model-select").value : "";
+      try {
+        const res = await globalThis.potSendMessage({
+          type: "POT_PAGE_TRANSLATE_START",
+          scope,
+          targetLang: $("target-lang").value,
+          model: modelChoice,
+        });
+        if (res && res.ok) {
+          msgEl.style.color = "var(--accent)";
+          msgEl.textContent = "🌐 Translating page offline…";
+          setTimeout(() => { window.close(); }, 350);
+        } else {
+          msgEl.style.color = "var(--err)";
+          msgEl.textContent = (res && res.error) || "Cannot translate this tab.";
+        }
+      } catch (err) {
+        msgEl.style.color = "var(--err)";
+        msgEl.textContent = (err && err.message) || "Cannot translate this tab.";
+      }
+    });
+  }
+
+  if ($("restore-page-btn")) {
+    $("restore-page-btn").addEventListener("click", async () => {
+      const msgEl = $("saved-msg");
+      try {
+        const res = await globalThis.potSendMessage({ type: "POT_PAGE_TRANSLATE_RESTORE" });
+        if (res && res.ok) {
+          msgEl.style.color = "var(--accent)";
+          msgEl.textContent = "↺ Original page text restored";
+        } else {
+          msgEl.style.color = "var(--err)";
+          msgEl.textContent = (res && res.error) || "Nothing to restore.";
+        }
+      } catch (_) {}
+    });
+  }
+
   let lastQuickOut = "";
   let activeQuickCleanup = null;
 

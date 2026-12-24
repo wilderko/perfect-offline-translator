@@ -36,6 +36,15 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Exported bound AIDL service for third-party Android apps (inline offline translation, zero UI) -->
+        <service
+            android:name=".service.OfflineTranslationService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="app.offlinetranslator.action.TRANSLATE_SERVICE" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

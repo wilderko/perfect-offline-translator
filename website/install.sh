@@ -63,6 +63,26 @@ fi
 ICON_PATH="${ICON_DIR}/offlinetranslator.svg"
 curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/linux/offlinetranslator.svg" -o "${ICON_PATH}" 2>/dev/null || true
 
+# Detect the Chromium-based browser that desktop_launcher will open in --app mode
+# so Wayland/X11 docks (COSMIC, GNOME, KDE) match the running window to our icon & pin cleanly.
+detect_startup_wm_class() {
+  local cand
+  for cand in chromium chromium-browser google-chrome brave-browser microsoft-edge vivaldi; do
+    if command -v "${cand}" >/dev/null 2>&1; then
+      case "${cand}" in
+        chromium|chromium-browser) echo "chromium-127.0.0.1__-Default"; return ;;
+        google-chrome)             echo "chrome-127.0.0.1__-Default"; return ;;
+        brave-browser)             echo "brave-127.0.0.1__-Default"; return ;;
+        microsoft-edge)            echo "msedge-127.0.0.1__-Default"; return ;;
+        vivaldi)                   echo "vivaldi-127.0.0.1__-Default"; return ;;
+      esac
+    fi
+  done
+  echo "app.offlinetranslator.Desktop"
+}
+
+STARTUP_WM_CLASS="$(detect_startup_wm_class)"
+
 # Install desktop menu entry
 cat > "${APP_DIR}/app.offlinetranslator.desktop" <<EOF
 [Desktop Entry]
@@ -75,28 +95,96 @@ Icon=offlinetranslator
 Terminal=false
 Categories=Office;Education;Languages;Utility;
 Keywords=translate;translator;offline;deepl;ai;ollama;perfect;offlinetranslator;
-StartupWMClass=app.offlinetranslator.Desktop
+StartupWMClass=${STARTUP_WM_CLASS}
 EOF
 
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "${APP_DIR}" 2>/dev/null || true
 fi
 
-# Optional local Ollama check
-if command -v ollama >/dev/null 2>&1; then
-  if ! curl -sf http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
-    nohup ollama serve >/dev/null 2>&1 &
-    sleep 2
+# Locate existing Ollama binary (including user-local installs not yet on PATH)
+find_ollama_bin() {
+  if command -v ollama >/dev/null 2>&1; then
+    command -v ollama
+    return 0
   fi
-  if ! ollama list 2>/dev/null | grep -qi "translategemma"; then
-    echo ""
-    echo "Local Ollama detected. Pulling recommended offline model translategemma:4b (one-time)..."
-    ollama pull translategemma:4b || true
+  local p
+  for p in \
+    "${HOME}/.local/bin/ollama" \
+    "${HOME}/.local/lib/ollama/bin/ollama" \
+    "/usr/local/bin/ollama" \
+    "/usr/bin/ollama" \
+    "/opt/ollama/bin/ollama" \
+    "/snap/bin/ollama"; do
+    if [ -x "${p}" ]; then
+      echo "${p}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+install_ollama_user_local() {
+  local oarch=""
+  case "${ARCH}" in
+    x86_64|amd64)   oarch="amd64" ;;
+    aarch64|arm64)  oarch="arm64" ;;
+    *)              return 1 ;;
+  esac
+  if ! command -v zstd >/dev/null 2>&1; then
+    return 1
+  fi
+  local url="https://ollama.com/download/ollama-linux-${oarch}.tar.zst"
+  local tmp_zst
+  tmp_zst="$(mktemp "${DATA_DIR}/ollama-XXXXXX.tar.zst")"
+  echo "Installing local Ollama (rootless, into ~/.local)..."
+  if curl -fL --progress-bar "${url}" -o "${tmp_zst}" && zstd -dc "${tmp_zst}" | tar -xf - -C "${HOME}/.local"; then
+    rm -f "${tmp_zst}"
+    if [ -x "${HOME}/.local/bin/ollama" ]; then
+      return 0
+    fi
+  fi
+  rm -f "${tmp_zst}"
+  return 1
+}
+
+OLLAMA_BIN="$(find_ollama_bin || true)"
+
+if [ -z "${OLLAMA_BIN}" ] && [ "${SKIP_OLLAMA_INSTALL:-0}" != "1" ]; then
+  echo ""
+  echo "Local Ollama runtime not found — installing it so offline AI models work out of the box..."
+  if install_ollama_user_local; then
+    OLLAMA_BIN="$(find_ollama_bin || true)"
+    echo "✓ Installed local Ollama to ${OLLAMA_BIN}"
+  elif [ "$(id -u)" -eq 0 ] || (command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null); then
+    echo "Falling back to official Ollama system installer..."
+    curl -fsSL https://ollama.com/install.sh | sh || true
+    OLLAMA_BIN="$(find_ollama_bin || true)"
+  fi
+fi
+
+if [ -n "${OLLAMA_BIN}" ]; then
+  if ! curl -sf http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+    echo "Starting local Ollama server (127.0.0.1:11434)..."
+    nohup "${OLLAMA_BIN}" serve >/dev/null 2>&1 &
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      if curl -sf http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+        break
+      fi
+      sleep 1
+    done
+  fi
+  if [ "${SKIP_OLLAMA_PULL:-0}" != "1" ] && curl -sf http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+    if ! "${OLLAMA_BIN}" list 2>/dev/null | grep -qi "translategemma"; then
+      echo ""
+      echo "Local Ollama ready. Pulling recommended offline model translategemma:4b (one-time)..."
+      "${OLLAMA_BIN}" pull translategemma:4b || true
+    fi
   fi
 else
   echo ""
-  echo "Note: Install local Ollama for offline desktop translation models:"
-  echo "  curl -fsSL https://ollama.com/install.sh | sh && ollama pull translategemma:12b"
+  echo "Note: Local Ollama could not be installed automatically (install zstd or run with sudo):"
+  echo "  curl -fsSL https://ollama.com/install.sh | sh && ollama pull translategemma:4b"
 fi
 
 echo ""

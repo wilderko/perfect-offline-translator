@@ -126,6 +126,23 @@
       padding: 8px;
       margin-bottom: 10px;
     }
+    .page-box {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface-box);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 8px;
+      margin-bottom: 10px;
+    }
+    .page-box select {
+      width: auto;
+      flex: 1;
+      min-width: 0;
+      padding: 5px 6px;
+      font-size: 11px;
+    }
     textarea {
       width: 100%;
       min-height: 54px;
@@ -238,6 +255,15 @@
       <button id="quick-go-btn" class="btn-primary" type="button" style="margin-left:auto;">Translate</button>
     </div>
     <div id="quick-out" class="quick-out"></div>
+  </div>
+
+  <div class="page-box">
+    <select id="page-scope" aria-label="Page translation scope">
+      <option value="main">Main content</option>
+      <option value="body">Entire page</option>
+    </select>
+    <button id="translate-page-btn" class="btn-primary" type="button">🌐 Translate page</button>
+    <button id="restore-page-btn" class="btn-ghost" type="button" title="Restore original webpage text">↺</button>
   </div>
 
   <div class="grid2">

@@ -5,7 +5,7 @@
 - Website: https://offlinetranslator.app/
 - Source Code (MIT): https://github.com/wilderko/perfect-offline-translator
 - Latest Release: https://github.com/wilderko/perfect-offline-translator/releases/latest
-- Current Version: v1.5.7 (2026-12-23)
+- Current Version: v1.5.8 (2026-12-24)
 - Privacy Policy: https://offlinetranslator.app/privacy.html
 
 ## Official Distribution Channels

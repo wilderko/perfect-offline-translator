@@ -18,8 +18,8 @@ android {
         applicationId = "app.offlinetranslator"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.5.7"
+        versionCode = 16
+        versionName = "1.5.8"
     }
 
     splits {
@@ -48,6 +48,7 @@ android {
 
     buildFeatures {
         compose = true
+        aidl = true
     }
 
     androidResources {

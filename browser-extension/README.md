@@ -5,7 +5,9 @@ Talks **strictly to your local Perfect Offline Translator (`http://127.0.0.1:876
 
 ## Features
 - **Highlight any text** on any webpage (including `<textarea>` & `<input>` fields) → a Shadow-DOM isolated **"⚡ Offline Translate"** pill appears right next to your selection.
-- **Right-click → ⚡ Offline Translate** context menu (with automatic fallback to opening the local app on restricted/PDF tabs).
+- **Draggable, viewport-clamped floating translation card**: drag by the header grip with mouse or touch, remembers position per session with 1-click **↺ Reset**, and stays clamped inside the visible viewport.
+- **Full-Page Offline Translation (Main content or Entire page)**: right-click → *🌐 Translate entire page (100% Offline)* or use the **🌐 Translate page** bar in the toolbar popup. Translates visible text nodes sequentially in batches while preserving DOM layout, links, and `<code>`/`<pre>` blocks, with live progress, **Cancel**, and 1-click **↺ Show original / 🌐 Show translation** toggle.
+- **Right-click → ⚡ Offline Translate selection** context menu (with automatic fallback to opening the local app on restricted/PDF tabs).
 - **Smart Auto-Flip across all 55 languages**: if your target is Slovak (`sk`) and you highlight Slovak text, it automatically flips to English (`en`) — or pick any of 55 languages directly inside the card.
 - **1-Click 🔊 Offline Listen (Sherpa-ONNX TTS)**, **📋 Copy** (with desktop self-copy suppression), and **↗ Open in App**.
 - **Keyboard shortcuts**: `Alt+T` to translate selection, `Esc` to dismiss, plus optional opt-in `Ctrl+C+C` (`Cmd+C+C` on macOS).

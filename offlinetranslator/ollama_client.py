@@ -290,7 +290,7 @@ class OllamaClient:
                             return
         except httpx.ConnectError as exc:
             raise OllamaConnectionError(
-                f"Cannot connect to local Ollama at {self.base_url}. Start it with: ollama serve"
+                f"Cannot connect to local Ollama at {self.base_url}. Install Ollama (https://ollama.com/download) or start it with: ollama serve"
             ) from exc
 
     def chat(

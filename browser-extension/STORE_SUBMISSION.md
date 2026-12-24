@@ -8,7 +8,7 @@ Both store packages are built cleanly by `python3 scripts/build_desktop_packages
 
 ## 1. Firefox Add-ons (AMO — `addons.mozilla.org`)
 
-- **Upload file:** `dist/perfect-offline-translator-firefox-extension-v1.5.7.xpi`
+- **Upload file:** `dist/perfect-offline-translator-firefox-extension-v1.5.8.xpi`
 - **Add-on ID:** `offline-translator@offlinetranslator.app`
 - **Privacy Policy URL:** `https://offlinetranslator.app/privacy.html`
 - **License:** MIT
@@ -16,7 +16,7 @@ Both store packages are built cleanly by `python3 scripts/build_desktop_packages
 
 ### Option A: 2-Minute Web Upload
 1. Sign in at <https://addons.mozilla.org/developers/addon/submit/distribution>.
-2. Choose **On this site** (public AMO listing) → upload `dist/perfect-offline-translator-firefox-extension-v1.5.7.xpi`.
+2. Choose **On this site** (public AMO listing) → upload `dist/perfect-offline-translator-firefox-extension-v1.5.8.xpi`.
 3. Paste the Reviewer Note below.
 
 ### Option B: 1-Command CLI Upload (after generating free AMO API keys)
@@ -40,7 +40,7 @@ Both store packages are built cleanly by `python3 scripts/build_desktop_packages
 
 ## 2. Chrome Web Store (`chrome.google.com/webstore/devconsole`)
 
-- **Upload file:** `dist/perfect-offline-translator-chrome-extension-v1.5.7.zip` (clean MV3 manifest without Firefox-only keys -> zero warnings in Chrome)
+- **Upload file:** `dist/perfect-offline-translator-chrome-extension-v1.5.8.zip` (clean MV3 manifest without Firefox-only keys -> zero warnings in Chrome)
 - **Category:** Productivity
 - **Privacy Policy URL:** `https://offlinetranslator.app/privacy.html`
 - **Homepage URL:** `https://offlinetranslator.app`

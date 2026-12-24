@@ -258,20 +258,27 @@ function setupContextMenu() {
   try {
     if (!API.contextMenus || !API.contextMenus.create) return;
     const createMenu = () => {
-      try {
-        API.contextMenus.create(
-          {
-            id: "pot-offline-translate",
-            title: "⚡ Offline Translate with Perfect Offline Translator",
-            contexts: ["selection"],
-          },
-          () => {
+      const items = [
+        {
+          id: "pot-offline-translate",
+          title: "⚡ Offline Translate selection",
+          contexts: ["selection"],
+        },
+        {
+          id: "pot-offline-translate-page",
+          title: "🌐 Translate entire page (100% Offline)",
+          contexts: ["page", "selection"],
+        },
+      ];
+      for (const item of items) {
+        try {
+          API.contextMenus.create(item, () => {
             if (!HAS_BROWSER && chrome.runtime && chrome.runtime.lastError) {
               // Ignore duplicate-id race on fast reload
             }
-          }
-        );
-      } catch (_) {}
+          });
+        } catch (_) {}
+      }
     };
 
     if (HAS_BROWSER) {
@@ -289,33 +296,45 @@ if (API.runtime && API.runtime.onStartup) {
   API.runtime.onStartup.addListener(setupContextMenu);
 }
 
+async function dispatchToTab(tabId, payload) {
+  try {
+    await sendTabMessage(tabId, payload);
+    return true;
+  } catch (_) {
+    if (await ensureContentScript(tabId)) {
+      try {
+        await sendTabMessage(tabId, payload);
+        return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+}
+
 if (API.contextMenus && API.contextMenus.onClicked) {
   API.contextMenus.onClicked.addListener(async (info, tab) => {
+    if (info.menuItemId === "pot-offline-translate-page") {
+      if (tab && typeof tab.id === "number" && tab.id >= 0) {
+        const cfg = await getConfig();
+        await dispatchToTab(tab.id, {
+          type: "POT_START_PAGE_TRANSLATE",
+          scope: "main",
+          targetLang: cfg.targetLang || "sk",
+          model: cfg.model || "",
+        });
+      }
+      return;
+    }
     if (info.menuItemId !== "pot-offline-translate") return;
     const text = (info.selectionText || "").trim().slice(0, MAX_TEXT_CHARS);
     if (!text) return;
 
     if (tab && typeof tab.id === "number" && tab.id >= 0) {
-      try {
-        await sendTabMessage(tab.id, {
-          type: "POT_SHOW_TRANSLATION",
-          text,
-        });
+      if (await dispatchToTab(tab.id, { type: "POT_SHOW_TRANSLATION", text })) {
         return;
-      } catch (_) {
-        // In activeTab mode (Chrome Web Store), inject content script on demand via user gesture
-        if (await ensureContentScript(tab.id)) {
-          try {
-            await sendTabMessage(tab.id, {
-              type: "POT_SHOW_TRANSLATION",
-              text,
-            });
-            return;
-          } catch (_) {}
-        }
-        // Content script unavailable (e.g. PDF viewer or restricted browser page):
-        // fall back cleanly to opening the local Perfect Offline Translator web app.
       }
+      // Content script unavailable (e.g. PDF viewer or restricted browser page):
+      // fall back cleanly to opening the local Perfect Offline Translator web app.
     }
 
     try {
@@ -464,7 +483,7 @@ async function handleMessage(msg, sender) {
         preserve_code: true,
         use_saved_glossary: true,
         use_cache: true,
-        save_history: true,
+        save_history: msg.saveHistory !== false,
       };
       if (model) payload.model = model;
       const resp = await fetchWithTimeout(
@@ -530,6 +549,32 @@ async function handleMessage(msg, sender) {
       }
     } catch (_) {}
     return { ok: true };
+  }
+
+  if (msg.type === "POT_PAGE_TRANSLATE_START" || msg.type === "POT_PAGE_TRANSLATE_RESTORE") {
+    try {
+      const tabs = await queryActiveTab();
+      const tab = tabs && tabs[0];
+      if (!tab || typeof tab.id !== "number" || tab.id < 0) {
+        return { ok: false, error: "No active webpage tab found." };
+      }
+      const tabPayload =
+        msg.type === "POT_PAGE_TRANSLATE_START"
+          ? {
+              type: "POT_START_PAGE_TRANSLATE",
+              scope: msg.scope === "body" ? "body" : "main",
+              targetLang: sanitizeLang(msg.targetLang, sanitizeLang(cfg.targetLang, "sk")),
+              model: sanitizeModel(msg.model !== undefined ? msg.model : cfg.model),
+            }
+          : { type: "POT_RESTORE_PAGE_TRANSLATE" };
+      const delivered = await dispatchToTab(tab.id, tabPayload);
+      if (!delivered) {
+        return { ok: false, error: "Cannot translate restricted browser pages (e.g. chrome://, about:, or PDF viewer)." };
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || "Failed to start page translation." };
+    }
   }
 
   if (msg.type === "POT_OPEN_APP") {

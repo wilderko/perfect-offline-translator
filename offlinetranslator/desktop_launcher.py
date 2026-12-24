@@ -309,6 +309,17 @@ def _find_system_ollama_binary() -> str | None:
         ):
             if cand.is_file() and os.access(cand, os.X_OK):
                 return str(cand)
+    else:
+        for cand in (
+            Path.home() / ".local" / "bin" / "ollama",
+            Path.home() / ".local" / "lib" / "ollama" / "bin" / "ollama",
+            Path("/usr/local/bin/ollama"),
+            Path("/usr/bin/ollama"),
+            Path("/opt/ollama/bin/ollama"),
+            Path("/snap/bin/ollama"),
+        ):
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return str(cand)
     return None
 
 
@@ -352,6 +363,56 @@ def _ensure_ollama_running(portable_root: Path | None = None) -> subprocess.Pope
         return None
 
 
+_LINUX_BROWSER_WM_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("google-chrome", "chrome"),
+    ("brave", "brave"),
+    ("chromium", "chromium"),
+    ("microsoft-edge", "msedge"),
+    ("msedge", "msedge"),
+    ("vivaldi", "vivaldi"),
+)
+
+
+def _chromium_startup_wm_class(browser_path: str, host: str = DEFAULT_SERVER_HOST) -> str | None:
+    """Return the Wayland/X11 StartupWMClass Chromium assigns to `--app=http://<host>:<port>`."""
+    exe = Path(browser_path).name.lower()
+    for token, prefix in _LINUX_BROWSER_WM_PREFIXES:
+        if token in exe:
+            return f"{prefix}-{host}__-Default"
+    return None
+
+
+def _sync_linux_desktop_wm_class(browser_path: str, desktop_file: Path | None = None) -> bool:
+    """Update StartupWMClass in the user's .desktop launcher so docks match the browser app window."""
+    wm_class = _chromium_startup_wm_class(browser_path)
+    if not wm_class:
+        return False
+    target = desktop_file or (Path.home() / ".local" / "share" / "applications" / "app.offlinetranslator.desktop")
+    if not target.is_file():
+        return False
+    try:
+        raw = target.read_text(encoding="utf-8")
+        lines = raw.splitlines()
+        new_line = f"StartupWMClass={wm_class}"
+        updated = False
+        found = False
+        for i, line in enumerate(lines):
+            if line.startswith("StartupWMClass="):
+                found = True
+                if line != new_line:
+                    lines[i] = new_line
+                    updated = True
+                break
+        if not found:
+            lines.append(new_line)
+            updated = True
+        if updated:
+            target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return updated
+    except OSError:
+        return False
+
+
 def _open_app_window(url: str) -> None:
     """Open in chromeless desktop app mode when Chrome/Edge/Brave is available, else default browser."""
     sys_name = platform.system()
@@ -384,7 +445,7 @@ def _open_app_window(url: str) -> None:
             if os.path.isfile(p) and os.access(p, os.X_OK):
                 candidates.append(p)
     else:
-        for name in ("chromium", "chromium-browser", "google-chrome", "brave-browser", "microsoft-edge"):
+        for name in ("chromium", "chromium-browser", "google-chrome", "brave-browser", "microsoft-edge", "vivaldi"):
             found = shutil.which(name)
             if found:
                 candidates.append(found)
@@ -400,10 +461,12 @@ def _open_app_window(url: str) -> None:
             if sys_name != "Windows":
                 popen_kwargs["start_new_session"] = True
             proc = subprocess.Popen([browser, f"--app={url}"], **popen_kwargs)
-            if sys_name == "Darwin":
+            if sys_name in ("Darwin", "Linux"):
                 time.sleep(0.25)
                 if proc.poll() not in (None, 0):
                     continue
+            if sys_name == "Linux":
+                _sync_linux_desktop_wm_class(browser)
             return
         except OSError:
             continue
@@ -420,6 +483,21 @@ def _open_app_window(url: str) -> None:
             return
         except OSError:
             pass
+    elif sys_name == "Linux":
+        xdg = shutil.which("xdg-open")
+        if xdg:
+            try:
+                subprocess.Popen(
+                    [xdg, url],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    env=system_env(),
+                    start_new_session=True,
+                )
+                return
+            except OSError:
+                pass
     webbrowser.open(url)
 
 

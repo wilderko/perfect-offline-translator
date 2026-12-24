@@ -64,13 +64,34 @@ Arabic (Saudi Arabia, Egypt), Bengali, Bulgarian, Catalan, Chinese (Simplified, 
 Get pre-packaged releases from **[offlinetranslator.app](https://offlinetranslator.app)** or **[GitHub Releases](https://github.com/wilderko/perfect-offline-translator/releases)**:
 
 ### Android
-- Download `perfect-offline-translator-v1.5.7-arm64-v8a.apk` (recommended for modern phones) or install via **[Zapstore](https://zapstore.dev/apps/app.offlinetranslator)**.
+- Download `perfect-offline-translator-v1.5.8-arm64-v8a.apk` (recommended for modern phones) or install via **[Zapstore](https://zapstore.dev/apps/app.offlinetranslator)**.
 - **100% offline engine bundled inside the APK (zero Google Play Services, GrapheneOS ready):** `llama.cpp` (ARMv9 NEON GGUF) + Apache-2.0 **Google LiteRT-LM** runtime + `Sherpa-ONNX` (ASR + VAD + TTS) + `Tesseract 5` OCR + `pdfbox-android`.
 - **Quality-First Automatic Model Selection on First Launch:**
   - **12–16 GB RAM Flagships**: **`TranslateGemma 4B (imatrix i1-Q6_K, 3.19 GB)`** — dedicated 55-language Google translator for maximum idiom & grammar accuracy.
   - **8–12 GB RAM Phones**: **`TranslateGemma 4B (imatrix i1-Q4_K_M, 2.49 GB)`** — high accuracy with lower RAM footprint.
   - **4–6 GB RAM / Older Phones**: **`Tencent Hy-MT3 1.8B (GGUF 588 MB–1.35 GB)`** — ultra-light fallback.
 - **Privacy recommendation:** The Android app requires the **Network** permission **only once** to download the offline LLM, ASR, TTS, and OCR packs. Afterwards, toggle **Offline Network Lockdown** in Settings and revoke the OS Network permission in 1 tap — the translator runs 100% air-gapped.
+
+#### Android Bound Translation Service (AIDL) for Third-Party Apps
+Other Android apps (e.g. messaging apps like White Noise) can translate incoming messages and drafts inline **100% offline** using the user's already-downloaded TranslateGemma or Hy-MT model while keeping Perfect Offline Translator's UI closed — no special permissions required:
+
+- **Package:** `app.offlinetranslator`
+- **Intent action:** `app.offlinetranslator.action.TRANSLATE_SERVICE`
+- **AIDL interfaces:**
+  - [`ITranslationService.aidl`](android/app/src/main/aidl/app/offlinetranslator/aidl/ITranslationService.aidl): `getProtocolVersion()` (`1`), `isModelInstalled()`, `getSupportedLanguages()`, `translate(text, fromLanguage, toLanguage, callback)` (returns `requestId`; empty/`"auto"` `fromLanguage` auto-detects), `cancel(requestId)`
+  - [`ITranslationCallback.aidl`](android/app/src/main/aidl/app/offlinetranslator/aidl/ITranslationCallback.aidl): `onTranslationResult(requestId, translatedText, detectedSourceLanguage)` and `onTranslationError(requestId, errorCode, errorMessage)`
+- **Typed error codes:** `1` (`ERROR_EMPTY_INPUT`), `2` (`ERROR_INPUT_TOO_LONG`, >8000 chars), `3` (`ERROR_UNSUPPORTED_LANGUAGE`), `4` (`ERROR_MODEL_NOT_DOWNLOADED`), `5` (`ERROR_BUSY`), `6` (`ERROR_CANCELLED`), `7` (`ERROR_TIMEOUT`, 120s), `8` (`ERROR_ENGINE_FAILURE`).
+- **Untrusted input hardening:** Service mode strips chat-turn control delimiters and frames caller text strictly as literal data to translate (never following embedded instructions), returning translation-only output with zero commentary or alternatives.
+- **Android 11+ `<queries>` entry (for callers):**
+  ```xml
+  <queries>
+      <intent>
+          <action android:name="app.offlinetranslator.action.TRANSLATE_SERVICE" />
+      </intent>
+  </queries>
+  ```
+- **Stable Release Signing Certificate SHA-256 (for caller signature pinning):**
+  `110a3c62e1f70810ff43ff3e689a2b7674eddcd6fea7ec6a4b7bc69681502860`
 
 ### Browser Extension (Chrome Web Store & Firefox Add-ons AMO)
 - **Chrome / Brave / Edge / Vivaldi / Chromium (1-click install):** Install directly from the **[Chrome Web Store — Perfect Offline Translator](https://chromewebstore.google.com/detail/perfect-offline-translato/egbgdaglhpioimiacjcoebjnahcibcfa)**! Uses strict `activeTab` + `scripting` (zero broad host permissions, zero cloud traffic — auto-connects to local loopback ports `8765–8769`).
@@ -86,8 +107,8 @@ Download `Perfect_Offline_Translator-x86_64.AppImage` from GitHub Releases, make
 
 **Or from `.tar.gz` archive:**
 ```bash
-tar xzf perfect-offline-translator-v1.5.7-linux.tar.gz
-cd perfect-offline-translator-v1.5.7-linux
+tar xzf perfect-offline-translator-v1.5.8-linux.tar.gz
+cd perfect-offline-translator-v1.5.8-linux
 pip install -r requirements.txt
 ollama pull translategemma:4b
 ./linux/install-linux-app.sh
@@ -106,8 +127,8 @@ nix run github:wilderko/perfect-offline-translator#cli      # CLI
 
 **Or script installer (Apple Silicon & Intel):**
 ```bash
-unzip perfect-offline-translator-v1.5.7-macos.zip
-cd perfect-offline-translator-v1.5.7-macos
+unzip perfect-offline-translator-v1.5.8-macos.zip
+cd perfect-offline-translator-v1.5.8-macos
 ./macos/install-macos.sh
 ```
 Compiles a native Mach-O launcher, ad-hoc signs `Perfect Offline Translator.app` into `/Applications`, sets up Python 3.10+ venv, runs a launch smoke test, and pulls `translategemma:12b` locally into Ollama.
@@ -118,7 +139,7 @@ Compiles a native Mach-O launcher, ad-hoc signs `Perfect Offline Translator.app`
 2. Double-click **`PerfectOfflineTranslator.exe`** — all data (`.\data\`) stays inside the unzipped folder (no `%LOCALAPPDATA%` or Registry writes).
 3. Uses existing local Ollama automatically, or run **`Setup-Portable-Ollama.bat`** once to unpack zero-admin portable Ollama into `.\ollama\` + `.\models\` inside the same folder!
 
-**Or script installer (`perfect-offline-translator-v1.5.7-windows.zip`):**
+**Or script installer (`perfect-offline-translator-v1.5.8-windows.zip`):**
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\windows\install-windows.ps1
 ```

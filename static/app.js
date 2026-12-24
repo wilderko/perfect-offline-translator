@@ -11,6 +11,11 @@
       tab_models: "Modely",
       tone_label: "Tón:",
       preserve_code: "Zachovať kód / URL",
+      realtime_label: "⚡ Priebežne",
+      realtime_tooltip: "Automaticky prekladať po krátkej pauze v písaní (predvolene vypnuté)",
+      realtime_waiting: "⚡ Priebežný preklad...",
+      realtime_enabled_toast: "⚡ Priebežný preklad zapnutý",
+      realtime_disabled_toast: "Priebežný preklad vypnutý",
       context_btn: "Kontext",
       context_title: "Kontext a inštrukcie pre preklad",
       context_hint: "Pomôž modelu pochopiť situáciu, cieľovú skupinu, pohlavie hovoriaceho alebo odbor.",
@@ -106,7 +111,7 @@
       speak_src_tooltip: "Prečítať zdrojový text (100 % offline)",
       no_local_model: "(Žiadny lokálny model)",
       stopped_by_user: "Zastavené používateľom",
-      ollama_offline_msg: "Lokálny Ollama server nebeží na 127.0.0.1:11434. Spustite v termináli: ollama serve",
+      ollama_offline_msg: "Lokálny Ollama server nebeží na 127.0.0.1:11434. Nainštalujte Ollama (https://ollama.com/download) alebo spustite v termináli: ollama serve",
       backend_unreachable_msg: "Lokálny server Perfect Offline Translator nie je dostupný (možno bol proces ukončený). Spustite aplikáciu znova (napr. perfect-offline-translator).",
       glossary_empty: "Zatiaľ žiadne pojmy v glosári. Pridajte prvý pojem vyššie.",
       history_empty: "Žiadne záznamy v histórii.",
@@ -147,6 +152,11 @@
       tab_models: "Models",
       tone_label: "Tone:",
       preserve_code: "Preserve code / URLs",
+      realtime_label: "⚡ Real-time",
+      realtime_tooltip: "Automatically translate after a short pause in typing (off by default)",
+      realtime_waiting: "⚡ Translating live...",
+      realtime_enabled_toast: "⚡ Real-time translation enabled",
+      realtime_disabled_toast: "Real-time translation disabled",
       context_btn: "Context",
       context_title: "Translation Context & Guidance",
       context_hint: "Help the model understand the domain, audience, speaker gender, or situation.",
@@ -242,7 +252,7 @@
       speak_src_tooltip: "Read source text aloud (100% offline)",
       no_local_model: "(No local model installed)",
       stopped_by_user: "Stopped by user",
-      ollama_offline_msg: "Local Ollama server is not running on 127.0.0.1:11434. Start it with: ollama serve",
+      ollama_offline_msg: "Local Ollama server is not running on 127.0.0.1:11434. Install Ollama (https://ollama.com/download) or start it with: ollama serve",
       backend_unreachable_msg: "Local Perfect Offline Translator server is unreachable (it may have been closed). Please restart the app (e.g. perfect-offline-translator).",
       glossary_empty: "No glossary terms yet. Add your first term above.",
       history_empty: "No history entries yet.",
@@ -303,6 +313,10 @@
     lastResult: null,
     detectedLang: null,
     abortCtrl: null,
+    realtimeTranslate: localStorage.getItem("ll_realtime_translate") === "1",
+    realtimeTimer: null,
+    translateSeq: 0,
+    lastTranslatedSig: "",
     selectedDocFile: null,
     lastDocJobId: null,
     lastDocTargetLang: "sk",
@@ -770,18 +784,65 @@
     } catch (_) {}
   }
 
-  // ---- Streaming Translation ----
-  async function translateNow() {
+  // ---- Streaming Translation & Opt-In Real-Time Mode ----
+  function currentTranslationSignature() {
+    const text = ($("source-text").value || "").trim();
+    return [
+      text,
+      $("source-lang").value,
+      $("target-lang").value,
+      state.selectedModel || "",
+      $("tone-select").value,
+      $("context-note-input").value.trim(),
+      $("preserve-code-cb").checked ? "1" : "0",
+    ].join("\u0001");
+  }
+
+  function scheduleRealtimeTranslate(delayMs = 650) {
+    clearTimeout(state.realtimeTimer);
+    if (!state.realtimeTranslate) return;
+    const text = ($("source-text").value || "").trim();
+    if (!text) {
+      if (state.abortCtrl) {
+        state.translateSeq += 1;
+        state.abortCtrl.abort();
+      }
+      state.lastTranslatedSig = "";
+      $("target-output").innerHTML = `<span class="placeholder-text">${t("output_placeholder")}</span>`;
+      $("translation-telemetry").innerHTML = `<span class="muted">${t("ready_status")}</span>`;
+      return;
+    }
+    const sig = currentTranslationSignature();
+    if (sig === state.lastTranslatedSig) return;
+    if (!state.abortCtrl) {
+      $("translation-telemetry").innerHTML = `<span class="muted">${t("realtime_waiting")}</span>`;
+    }
+    state.realtimeTimer = setTimeout(() => {
+      if (!state.realtimeTranslate) return;
+      if (!($("source-text").value || "").trim()) return;
+      if (currentTranslationSignature() === state.lastTranslatedSig) return;
+      translateNow({ fromRealtime: true });
+    }, delayMs);
+  }
+
+  async function translateNow(opts = {}) {
+    const fromRealtime = !!(opts && opts.fromRealtime);
+    clearTimeout(state.realtimeTimer);
     const text = $("source-text").value;
     if (!text.trim()) {
-      showToast(state.uiLang === "sk" ? "Zadajte text na preklad." : "Enter text to translate.");
+      if (!fromRealtime) {
+        showToast(state.uiLang === "sk" ? "Zadajte text na preklad." : "Enter text to translate.");
+      }
       return;
     }
 
+    const reqSeq = ++state.translateSeq;
+    const reqSig = currentTranslationSignature();
     if (state.abortCtrl) {
       state.abortCtrl.abort();
     }
-    state.abortCtrl = new AbortController();
+    const ctrl = new AbortController();
+    state.abortCtrl = ctrl;
 
     const outputEl = $("target-output");
     const teleEl = $("translation-telemetry");
@@ -791,11 +852,13 @@
     $("fav-btn").classList.add("hidden");
     $("applied-glossary-pill").classList.add("hidden");
 
-    outputEl.textContent = "";
+    if (!fromRealtime || !outputEl.textContent.trim()) {
+      outputEl.textContent = "";
+    }
     outputEl.classList.add("streaming");
-    $("translate-btn").disabled = true;
+    $("translate-btn").disabled = !fromRealtime;
     $("stop-btn").classList.remove("hidden");
-    teleEl.innerHTML = `<span>${t("translating")}</span>`;
+    teleEl.innerHTML = `<span>${fromRealtime ? t("realtime_waiting") : t("translating")}</span>`;
 
     const payload = {
       text,
@@ -807,7 +870,7 @@
       preserve_code: $("preserve-code-cb").checked,
       use_saved_glossary: true,
       use_cache: true,
-      save_history: true,
+      save_history: !fromRealtime,
     };
 
     try {
@@ -815,8 +878,10 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-        signal: state.abortCtrl.signal,
+        signal: ctrl.signal,
       });
+
+      if (reqSeq !== state.translateSeq) return;
 
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({ error: resp.statusText }));
@@ -831,11 +896,16 @@
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (reqSeq !== state.translateSeq) {
+          try { reader.cancel(); } catch (_) {}
+          return;
+        }
         buffer += decoder.decode(value, { stream: true });
         const events = buffer.split("\n\n");
         buffer = events.pop() || "";
 
         for (const chunk of events) {
+          if (reqSeq !== state.translateSeq) return;
           const line = chunk.split("\n").find((l) => l.startsWith("data: "));
           if (!line) continue;
           const ev = JSON.parse(line.slice(6));
@@ -865,6 +935,7 @@
           } else if (ev.type === "done") {
             const res = ev.result;
             state.lastResult = res;
+            state.lastTranslatedSig = reqSig;
             outputEl.textContent = res.translated_text;
             const sec = (res.duration_ms / 1000).toFixed(2);
             teleEl.textContent = "";
@@ -897,13 +968,16 @@
                 favBtn.classList.remove("fav-active", "hidden");
               }
             }
-            loadHistory();
+            if (!fromRealtime) {
+              loadHistory();
+            }
           } else if (ev.type === "error") {
             throw new Error(ev.error);
           }
         }
       }
     } catch (err) {
+      if (reqSeq !== state.translateSeq) return;
       if (err.name === "AbortError") {
         teleEl.textContent = "";
         const sp = document.createElement("span");
@@ -923,10 +997,14 @@
         teleEl.appendChild(sp);
       }
     } finally {
-      outputEl.classList.remove("streaming");
-      $("translate-btn").disabled = false;
-      $("stop-btn").classList.add("hidden");
-      state.abortCtrl = null;
+      if (reqSeq === state.translateSeq) {
+        outputEl.classList.remove("streaming");
+        $("translate-btn").disabled = false;
+        $("stop-btn").classList.add("hidden");
+        if (state.abortCtrl === ctrl) {
+          state.abortCtrl = null;
+        }
+      }
     }
   }
 
@@ -1979,17 +2057,38 @@
     localStorage.setItem("ll_src_lang", $("source-lang").value);
     runDetect();
     updateDocSummary();
+    scheduleRealtimeTranslate(150);
   });
 
   $("target-lang").addEventListener("change", () => {
     localStorage.setItem("ll_tgt_lang", $("target-lang").value);
     updateDocSummary();
+    scheduleRealtimeTranslate(150);
   });
 
   $("tone-select").addEventListener("change", () => {
     localStorage.setItem("ll_tone", $("tone-select").value);
     updateDocSummary();
+    scheduleRealtimeTranslate(150);
   });
+
+  $("preserve-code-cb").addEventListener("change", () => {
+    scheduleRealtimeTranslate(150);
+  });
+
+  const realtimeCb = $("realtime-translate-cb");
+  if (realtimeCb) {
+    realtimeCb.checked = state.realtimeTranslate;
+    realtimeCb.addEventListener("change", () => {
+      state.realtimeTranslate = realtimeCb.checked;
+      localStorage.setItem("ll_realtime_translate", state.realtimeTranslate ? "1" : "0");
+      clearTimeout(state.realtimeTimer);
+      showToast(t(state.realtimeTranslate ? "realtime_enabled_toast" : "realtime_disabled_toast"));
+      if (state.realtimeTranslate) {
+        scheduleRealtimeTranslate(150);
+      }
+    });
+  }
 
   $("swap-btn").addEventListener("click", () => {
     const srcSel = $("source-lang");
@@ -2014,16 +2113,21 @@
       state.lastResult = null;
     }
     updateDocSummary();
+    scheduleRealtimeTranslate(150);
   });
 
   $("toggle-context-btn").addEventListener("click", () => {
     $("context-drawer").classList.toggle("hidden");
   });
 
-  $("context-note-input").addEventListener("input", updateContextDot);
+  $("context-note-input").addEventListener("input", () => {
+    updateContextDot();
+    scheduleRealtimeTranslate(750);
+  });
   $("clear-context-btn").addEventListener("click", () => {
     $("context-note-input").value = "";
     updateContextDot();
+    scheduleRealtimeTranslate(200);
   });
 
   $("save-preset-btn").addEventListener("click", async () => {
@@ -2052,20 +2156,29 @@
     updateCounts();
     clearTimeout(state.detectTimer);
     state.detectTimer = setTimeout(runDetect, 260);
+    scheduleRealtimeTranslate(650);
   });
 
-  $("translate-btn").addEventListener("click", translateNow);
+  $("translate-btn").addEventListener("click", () => translateNow({ fromRealtime: false }));
   $("stop-btn").addEventListener("click", () => {
+    clearTimeout(state.realtimeTimer);
     if (state.abortCtrl) state.abortCtrl.abort();
   });
 
   $("clear-btn").addEventListener("click", () => {
+    clearTimeout(state.realtimeTimer);
+    if (state.abortCtrl) {
+      state.translateSeq += 1;
+      state.abortCtrl.abort();
+    }
+    state.lastTranslatedSig = "";
     $("source-text").value = "";
     $("target-output").innerHTML = `<span class="placeholder-text">${t("output_placeholder")}</span>`;
     $("detected-badge").classList.add("hidden");
     $("alternatives-panel").classList.add("hidden");
     $("alternatives-btn").classList.add("hidden");
     $("fav-btn").classList.add("hidden");
+    $("translation-telemetry").innerHTML = `<span class="muted">${t("ready_status")}</span>`;
     state.lastResult = null;
     updateCounts();
   });
@@ -2076,6 +2189,7 @@
       $("source-text").value = txt;
       updateCounts();
       runDetect();
+      scheduleRealtimeTranslate(150);
     } catch (_) {
       showToast(
         state.uiLang === "sk"

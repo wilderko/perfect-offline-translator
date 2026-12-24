@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             artifact: perfect-offline-translator-linux-x64
             sep: ':'
           - os: macos-latest
@@ -137,7 +137,7 @@ jobs:
           SKIP_OLLAMA_INSTALL=1 SKIP_OLLAMA_PULL=1 ./macos/install-macos.sh
 
       - name: Build Linux AppImage
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail

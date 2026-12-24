@@ -23,12 +23,33 @@
   let shadowRoot = null;
   let pillEl = null;
   let cardEl = null;
+  let pageBarEl = null;
   let activeStreamCleanup = null;
   let lastCopyTime = 0;
   let lastCopyText = "";
   let activeAudio = null;
   let activeAudioUrl = null;
   let lastPointer = { x: 0, y: 0 };
+  let savedCardPos = null;
+  try {
+    const rawPos = sessionStorage.getItem("pot_card_pos");
+    if (rawPos) {
+      const parsed = JSON.parse(rawPos);
+      if (parsed && typeof parsed.left === "number" && typeof parsed.top === "number") {
+        savedCardPos = { left: parsed.left, top: parsed.top };
+      }
+    }
+  } catch (_) {}
+
+  // Full-page translation state
+  let pageRunSeq = 0;
+  let pageCancelled = false;
+  let pageShowingTranslated = false;
+  let pageOriginalMap = new Map();
+  let pageTranslatedMap = new Map();
+  let pageLastScope = "main";
+  let pageLastTarget = "sk";
+  let pageLastModel = "";
 
   const SHADOW_CSS = `
     :host { all: initial; }
@@ -92,14 +113,83 @@
       justify-content: space-between;
       gap: 8px;
       margin-bottom: 10px;
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
+    }
+    .pot-head.pot-dragging {
+      cursor: grabbing;
     }
     .pot-brand {
       font-weight: 800;
       font-size: 12px;
       letter-spacing: 0.01em;
       white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .pot-drag-grip {
+      opacity: 0.55;
+      font-size: 13px;
+      letter-spacing: -1px;
+      line-height: 1;
     }
     .pot-theme-cypherpunk .pot-brand { color: #00ff9c; }
+
+    .pot-page-bar {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 2147483647;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      width: 340px;
+      max-width: calc(100vw - 24px);
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      font-size: 12px;
+      line-height: 1.35;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+      text-align: left;
+    }
+    .pot-page-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .pot-page-status {
+      font-weight: 700;
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pot-page-progress {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(128, 128, 128, 0.25);
+      overflow: hidden;
+    }
+    .pot-page-progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: #4ade80;
+      transition: width 0.2s ease;
+    }
+    .pot-theme-snow .pot-page-progress-fill { background: #15803d; }
+    .pot-theme-cypherpunk .pot-page-progress-fill { background: #00ff9c; }
+    .pot-page-acts {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
 
     .pot-head-right {
       display: flex;
@@ -387,6 +477,50 @@
     return URL.createObjectURL(new Blob([bytes], { type: mime }));
   }
 
+  function clampCardPosition(card, left, top) {
+    const margin = 8;
+    const w = card.offsetWidth || Math.min(400, window.innerWidth - 24);
+    const h = card.offsetHeight || 220;
+    const maxLeft = Math.max(margin, window.innerWidth - w - margin);
+    const maxTop = Math.max(margin, window.innerHeight - h - margin);
+    const cLeft = Math.round(Math.max(margin, Math.min(left, maxLeft)));
+    const cTop = Math.round(Math.max(margin, Math.min(top, maxTop)));
+    card.style.left = `${cLeft}px`;
+    card.style.top = `${cTop}px`;
+    return { left: cLeft, top: cTop };
+  }
+
+  function persistCardPos(pos) {
+    savedCardPos = pos ? { left: pos.left, top: pos.top } : null;
+    try {
+      if (savedCardPos) {
+        sessionStorage.setItem("pot_card_pos", JSON.stringify(savedCardPos));
+      } else {
+        sessionStorage.removeItem("pot_card_pos");
+      }
+    } catch (_) {}
+  }
+
+  function computeDefaultCardPos(rect, cardW, estH) {
+    const margin = 12;
+    if (!rect) {
+      return {
+        left: Math.max(margin, Math.round((window.innerWidth - cardW) / 2)),
+        top: Math.max(margin, Math.min(84, window.innerHeight - estH - margin)),
+      };
+    }
+    let top = rect.bottom + 10;
+    if (top + estH > window.innerHeight - margin) {
+      if (rect.top - estH - 10 >= margin) {
+        top = rect.top - estH - 10;
+      } else {
+        top = Math.max(margin, Math.round((window.innerHeight - estH) / 3));
+      }
+    }
+    const left = Math.max(margin, Math.min(rect.left, window.innerWidth - cardW - margin));
+    return { left, top };
+  }
+
   function showTranslationCard(text, rect) {
     removePill();
     removeCard();
@@ -397,24 +531,24 @@
 
     const cardW = Math.min(400, window.innerWidth - 24);
     const estH = 260;
-    let top = rect ? rect.bottom + 10 : 72;
-    if (top + estH > window.innerHeight - 12 && rect && rect.top > estH + 16) {
-      top = rect.top - estH - 10;
-    }
-    top = Math.max(12, Math.min(top, window.innerHeight - 160));
-    const left = rect
-      ? Math.max(12, Math.min(rect.left, window.innerWidth - cardW - 12))
-      : Math.max(12, Math.round((window.innerWidth - cardW) / 2));
+    const initialPos = savedCardPos || computeDefaultCardPos(rect, cardW, estH);
 
-    card.style.top = `${Math.round(top)}px`;
-    card.style.left = `${Math.round(left)}px`;
+    card.style.top = `${Math.round(initialPos.top)}px`;
+    card.style.left = `${Math.round(initialPos.left)}px`;
 
     const head = document.createElement("div");
     head.className = "pot-head";
+    head.title = "Drag to move";
 
     const title = document.createElement("span");
     title.className = "pot-brand";
-    title.textContent = "⚡ Perfect Offline Translator";
+    const grip = document.createElement("span");
+    grip.className = "pot-drag-grip";
+    grip.setAttribute("aria-hidden", "true");
+    grip.textContent = "⋮⋮";
+    const brandTxt = document.createElement("span");
+    brandTxt.textContent = "⚡ Perfect Offline Translator";
+    title.append(grip, brandTxt);
 
     const headRight = document.createElement("div");
     headRight.className = "pot-head-right";
@@ -430,6 +564,20 @@
     });
     select.value = cfg.targetLang || "sk";
 
+    const resetPosBtn = document.createElement("button");
+    resetPosBtn.type = "button";
+    resetPosBtn.className = "pot-close";
+    resetPosBtn.title = "Reset card position";
+    resetPosBtn.textContent = "↺";
+    resetPosBtn.style.display = savedCardPos ? "inline-block" : "none";
+    resetPosBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      persistCardPos(null);
+      resetPosBtn.style.display = "none";
+      const defPos = computeDefaultCardPos(rect, card.offsetWidth || cardW, card.offsetHeight || estH);
+      clampCardPosition(card, defPos.left, defPos.top);
+    });
+
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "pot-close";
@@ -437,8 +585,41 @@
     closeBtn.textContent = "✕";
     closeBtn.addEventListener("click", removeCard);
 
-    headRight.append(select, closeBtn);
+    headRight.append(select, resetPosBtn, closeBtn);
     head.append(title, headRight);
+
+    // Pointer-event dragging (works for both mouse & touch)
+    let dragState = null;
+    head.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      const tgt = e.target;
+      if (tgt && tgt.closest && tgt.closest("select, button, option, input")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const box = card.getBoundingClientRect();
+      dragState = {
+        pointerId: e.pointerId,
+        offsetX: e.clientX - box.left,
+        offsetY: e.clientY - box.top,
+      };
+      head.classList.add("pot-dragging");
+      try { head.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    head.addEventListener("pointermove", (e) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      e.preventDefault();
+      const clamped = clampCardPosition(card, e.clientX - dragState.offsetX, e.clientY - dragState.offsetY);
+      persistCardPos(clamped);
+      resetPosBtn.style.display = "inline-block";
+    });
+    const endDrag = (e) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      dragState = null;
+      head.classList.remove("pot-dragging");
+      try { head.releasePointerCapture(e.pointerId); } catch (_) {}
+    };
+    head.addEventListener("pointerup", endDrag);
+    head.addEventListener("pointercancel", endDrag);
 
     const srcBox = document.createElement("div");
     srcBox.className = "pot-src";
@@ -487,6 +668,7 @@
     card.append(head, srcBox, outBox, foot);
     root.appendChild(card);
     cardEl = card;
+    clampCardPosition(card, initialPos.left, initialPos.top);
 
     let currentTranslation = "";
     let currentTarget = select.value;
@@ -559,6 +741,8 @@
           currentTarget = resolvedTarget;
         }
         outBox.textContent = currentTranslation || "(Empty translation)";
+        const curBox = card.getBoundingClientRect();
+        clampCardPosition(card, curBox.left, curBox.top);
         const srcCode = ((result && result.source_lang) || activeSrcCode || "").toUpperCase();
         const tgtCode = ((result && result.target_lang) || currentTarget).toUpperCase();
         const ms = (result && result.duration_ms) || (Date.now() - startedAt);
@@ -612,6 +796,10 @@
             }
             currentTranslation += ev.text;
             outBox.textContent = currentTranslation;
+            const curBox = card.getBoundingClientRect();
+            if (curBox.bottom > window.innerHeight - 8 || curBox.right > window.innerWidth - 8) {
+              clampCardPosition(card, curBox.left, curBox.top);
+            }
             return;
           }
           if (ev.type === "done") {
@@ -817,7 +1005,349 @@
     removeCard();
   });
 
-  // 3) Context menu & Alt+T command triggers from background script
+  // ---- Full-Page Offline Translation (DOM-preserving, sequential batching) ----
+  const PAGE_SKIP_TAGS = new Set([
+    "SCRIPT", "STYLE", "NOSCRIPT", "CODE", "PRE", "KBD", "SAMP", "VAR",
+    "SVG", "MATH", "TEXTAREA", "INPUT", "SELECT", "OPTION", "IFRAME",
+    "CANVAS", "TEMPLATE", "HEAD", "TITLE", "OBJECT", "EMBED", "AUDIO", "VIDEO",
+  ]);
+  const NON_PROSE_RE = /^[\d\s.,:%$€£¥+\-/*=()[\]{}<>|~^#@!?&;'"`—–•·…]+$/;
+
+  function isElementSkippable(el) {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      if (cur.id === "pot-offline-translator-root") return true;
+      if (PAGE_SKIP_TAGS.has(cur.tagName)) return true;
+      if (cur.hidden) return true;
+      if (cur.isContentEditable) return true;
+      const trAttr = cur.getAttribute && cur.getAttribute("translate");
+      if (trAttr && trAttr.toLowerCase() === "no") return true;
+      if (cur.classList && cur.classList.contains("notranslate")) return true;
+      if (cur.getAttribute && cur.getAttribute("aria-hidden") === "true") return true;
+      cur = cur.parentElement;
+    }
+    try {
+      const cs = window.getComputedStyle(el);
+      if (cs && (cs.display === "none" || cs.visibility === "hidden")) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function resolvePageScopeRoot(scope) {
+    if (scope === "main") {
+      const candidates = document.querySelectorAll("main, article, [role='main']");
+      let best = null;
+      let bestLen = 0;
+      candidates.forEach((el) => {
+        if (isElementSkippable(el)) return;
+        const len = (el.innerText || el.textContent || "").trim().length;
+        if (len > bestLen) {
+          best = el;
+          bestLen = len;
+        }
+      });
+      if (best && bestLen >= 80) return { root: best, actualScope: "main" };
+    }
+    return { root: document.body, actualScope: "body" };
+  }
+
+  function collectPageTextNodes(rootEl) {
+    const items = [];
+    if (!rootEl) return items;
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const parent = node.parentElement;
+      if (!parent || isElementSkippable(parent)) continue;
+      const raw = node.nodeValue || "";
+      const match = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+      if (!match) continue;
+      const lead = match[1];
+      const core = match[2];
+      const trail = match[3];
+      if (!core || core.length < 2) continue;
+      if (NON_PROSE_RE.test(core)) continue;
+      if (/^https?:\/\/\S+$/i.test(core)) continue;
+      items.push({ node, lead, core, trail });
+    }
+    return items;
+  }
+
+  function buildPageBatches(items, maxChars = 650, maxItems = 8) {
+    const batches = [];
+    let current = [];
+    let currentChars = 0;
+    for (const item of items) {
+      const len = item.core.length;
+      if (
+        current.length > 0 &&
+        (current.length >= maxItems || currentChars + len + 2 > maxChars)
+      ) {
+        batches.push(current);
+        current = [];
+        currentChars = 0;
+      }
+      current.push(item);
+      currentChars += len + 2;
+    }
+    if (current.length > 0) batches.push(current);
+    return batches;
+  }
+
+  function removePageBar() {
+    if (pageBarEl) {
+      pageBarEl.remove();
+      pageBarEl = null;
+    }
+  }
+
+  function applyPageView(showTranslated) {
+    pageShowingTranslated = !!showTranslated;
+    const sourceMap = pageShowingTranslated ? pageTranslatedMap : pageOriginalMap;
+    sourceMap.forEach((val, node) => {
+      if (node && node.isConnected) {
+        node.nodeValue = val;
+      }
+    });
+  }
+
+  function restoreOriginalPage() {
+    pageRunSeq += 1;
+    pageCancelled = true;
+    applyPageView(false);
+    if (pageBarEl) {
+      const statusEl = pageBarEl.querySelector(".pot-page-status");
+      const toggleBtn = pageBarEl.querySelector("[data-pot-act='toggle']");
+      const cancelBtn = pageBarEl.querySelector("[data-pot-act='cancel']");
+      if (statusEl) statusEl.textContent = "↺ Showing original page text";
+      if (cancelBtn) cancelBtn.style.display = "none";
+      if (toggleBtn && pageTranslatedMap.size > 0) {
+        toggleBtn.style.display = "inline-block";
+        toggleBtn.textContent = "🌐 Show translation";
+      }
+    }
+  }
+
+  function ensurePageBar() {
+    const root = ensureShadowHost();
+    removePageBar();
+    const bar = document.createElement("div");
+    bar.className = `pot-page-bar pot-theme-${cfg.theme || "carbon"}`;
+
+    const topRow = document.createElement("div");
+    topRow.className = "pot-page-row";
+
+    const status = document.createElement("span");
+    status.className = "pot-page-status";
+    status.textContent = "🌐 Translating page offline…";
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "pot-close";
+    closeBtn.title = "Close banner";
+    closeBtn.textContent = "✕";
+    closeBtn.addEventListener("click", () => {
+      pageRunSeq += 1;
+      pageCancelled = true;
+      removePageBar();
+    });
+    topRow.append(status, closeBtn);
+
+    const prog = document.createElement("div");
+    prog.className = "pot-page-progress";
+    const fill = document.createElement("div");
+    fill.className = "pot-page-progress-fill";
+    prog.appendChild(fill);
+
+    const acts = document.createElement("div");
+    acts.className = "pot-page-acts";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "pot-btn";
+    cancelBtn.dataset.potAct = "cancel";
+    cancelBtn.textContent = "⏹ Cancel";
+    cancelBtn.addEventListener("click", () => {
+      pageRunSeq += 1;
+      pageCancelled = true;
+      cancelBtn.style.display = "none";
+      status.textContent = `⏹ Cancelled (${pageTranslatedMap.size} blocks translated)`;
+      if (pageTranslatedMap.size > 0) {
+        toggleBtn.style.display = "inline-block";
+        toggleBtn.textContent = pageShowingTranslated ? "↺ Show original" : "🌐 Show translation";
+      }
+    });
+
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "pot-btn pot-btn-primary";
+    toggleBtn.dataset.potAct = "toggle";
+    toggleBtn.textContent = "↺ Show original";
+    toggleBtn.style.display = "none";
+    toggleBtn.addEventListener("click", () => {
+      const next = !pageShowingTranslated;
+      applyPageView(next);
+      toggleBtn.textContent = next ? "↺ Show original" : "🌐 Show translation";
+      status.textContent = next
+        ? `✓ Translated ${pageTranslatedMap.size} blocks → ${pageLastTarget.toUpperCase()}`
+        : "↺ Showing original page text";
+    });
+
+    const fullBodyBtn = document.createElement("button");
+    fullBodyBtn.type = "button";
+    fullBodyBtn.className = "pot-btn";
+    fullBodyBtn.dataset.potAct = "fullbody";
+    fullBodyBtn.textContent = "Entire page";
+    fullBodyBtn.style.display = "none";
+    fullBodyBtn.addEventListener("click", () => {
+      startPageTranslation("body", pageLastTarget, pageLastModel);
+    });
+
+    acts.append(cancelBtn, toggleBtn, fullBodyBtn);
+    bar.append(topRow, prog, acts);
+    root.appendChild(bar);
+    pageBarEl = bar;
+    return { bar, status, fill, cancelBtn, toggleBtn, fullBodyBtn };
+  }
+
+  async function translateSingleBlock(text, targetLang, model) {
+    const res = await globalThis.potSendMessage({
+      type: "POT_TRANSLATE",
+      text,
+      targetLang,
+      explicitTarget: true,
+      model: model || cfg.model || "",
+      saveHistory: false,
+    });
+    if (!res || !res.ok || !res.data || typeof res.data.translated_text !== "string") {
+      throw new Error((res && res.error) || "Offline translation failed.");
+    }
+    return res.data.translated_text.trim();
+  }
+
+  async function startPageTranslation(scope, targetLang, model) {
+    const runId = ++pageRunSeq;
+    pageCancelled = false;
+    if (pageOriginalMap.size > 0) {
+      applyPageView(false);
+    }
+    pageOriginalMap = new Map();
+    pageTranslatedMap = new Map();
+    pageShowingTranslated = true;
+
+    const effTarget = targetLang || cfg.targetLang || "sk";
+    const effModel = model !== undefined ? model : (cfg.model || "");
+    const { root, actualScope } = resolvePageScopeRoot(scope === "body" ? "body" : "main");
+    pageLastScope = actualScope;
+    pageLastTarget = effTarget;
+    pageLastModel = effModel;
+
+    const ui = ensurePageBar();
+    const scopeLabel = actualScope === "main" ? "Main content" : "Entire page";
+    const items = collectPageTextNodes(root);
+    if (items.length === 0) {
+      ui.status.textContent = "No translatable text found on this page.";
+      ui.cancelBtn.style.display = "none";
+      return;
+    }
+
+    for (const it of items) {
+      pageOriginalMap.set(it.node, it.node.nodeValue);
+    }
+
+    const batches = buildPageBatches(items);
+    const dedupCache = new Map();
+    let doneCount = 0;
+    const totalCount = items.length;
+    ui.status.textContent = `🌐 Translating (${scopeLabel})… 0 / ${totalCount}`;
+
+    try {
+      for (const batch of batches) {
+        if (pageCancelled || runId !== pageRunSeq) return;
+
+        const uncached = [];
+        for (const it of batch) {
+          if (dedupCache.has(it.core)) {
+            const tr = `${it.lead}${dedupCache.get(it.core)}${it.trail}`;
+            pageTranslatedMap.set(it.node, tr);
+            if (it.node.isConnected) it.node.nodeValue = tr;
+            doneCount += 1;
+          } else {
+            uncached.push(it);
+          }
+        }
+
+        if (uncached.length > 0) {
+          const canBatchJoin = uncached.length > 1 && uncached.every((x) => !x.core.includes("\n\n"));
+          let batchApplied = false;
+
+          if (canBatchJoin) {
+            const joined = uncached.map((x) => x.core).join("\n\n");
+            const joinedOut = await translateSingleBlock(joined, effTarget, effModel);
+            if (pageCancelled || runId !== pageRunSeq) return;
+            const parts = joinedOut.split(/\n{2,}/).map((s) => s.trim()).filter(Boolean);
+            if (parts.length === uncached.length) {
+              for (let i = 0; i < uncached.length; i++) {
+                const it = uncached[i];
+                dedupCache.set(it.core, parts[i]);
+                const tr = `${it.lead}${parts[i]}${it.trail}`;
+                pageTranslatedMap.set(it.node, tr);
+                if (it.node.isConnected) it.node.nodeValue = tr;
+                doneCount += 1;
+              }
+              batchApplied = true;
+            }
+          }
+
+          if (!batchApplied) {
+            for (const it of uncached) {
+              if (pageCancelled || runId !== pageRunSeq) return;
+              const translated = dedupCache.has(it.core)
+                ? dedupCache.get(it.core)
+                : await translateSingleBlock(it.core, effTarget, effModel);
+              if (pageCancelled || runId !== pageRunSeq) return;
+              dedupCache.set(it.core, translated);
+              const tr = `${it.lead}${translated}${it.trail}`;
+              pageTranslatedMap.set(it.node, tr);
+              if (it.node.isConnected) it.node.nodeValue = tr;
+              doneCount += 1;
+              ui.fill.style.width = `${Math.round((doneCount / totalCount) * 100)}%`;
+              ui.status.textContent = `🌐 Translating (${scopeLabel})… ${doneCount} / ${totalCount}`;
+            }
+          }
+        }
+
+        ui.fill.style.width = `${Math.round((doneCount / totalCount) * 100)}%`;
+        ui.status.textContent = `🌐 Translating (${scopeLabel})… ${doneCount} / ${totalCount}`;
+      }
+
+      if (pageCancelled || runId !== pageRunSeq) return;
+      ui.cancelBtn.style.display = "none";
+      ui.toggleBtn.style.display = "inline-block";
+      ui.toggleBtn.textContent = "↺ Show original";
+      if (actualScope === "main") {
+        ui.fullBodyBtn.style.display = "inline-block";
+      }
+      ui.fill.style.width = "100%";
+      ui.status.textContent = `✓ Translated ${doneCount} blocks → ${effTarget.toUpperCase()} (${scopeLabel})`;
+    } catch (err) {
+      if (pageCancelled || runId !== pageRunSeq) return;
+      ui.cancelBtn.style.display = "none";
+      if (pageTranslatedMap.size > 0) {
+        ui.toggleBtn.style.display = "inline-block";
+      }
+      ui.status.textContent = `✗ ${(err && err.message) || "Page translation failed."}`;
+    }
+  }
+
+  window.addEventListener("resize", () => {
+    if (cardEl) {
+      const box = cardEl.getBoundingClientRect();
+      clampCardPosition(cardEl, box.left, box.top);
+    }
+  });
+
+  // 3) Context menu, popup page-translate, & Alt+T command triggers from background script
   API.runtime.onMessage.addListener((msg, sender) => {
     if (sender && sender.id && API.runtime && API.runtime.id && sender.id !== API.runtime.id) {
       return;
@@ -839,6 +1369,16 @@
           showTranslationCard(info.text, info.rect);
         }
       });
+      return;
+    }
+    if (msg.type === "POT_START_PAGE_TRANSLATE") {
+      cfgReady.then(() => {
+        startPageTranslation(msg.scope || "main", msg.targetLang || cfg.targetLang, msg.model);
+      });
+      return;
+    }
+    if (msg.type === "POT_RESTORE_PAGE_TRANSLATE") {
+      restoreOriginalPage();
     }
   });
 })();

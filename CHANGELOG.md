@@ -1,5 +1,29 @@
 # Changelog
 
+## v1.5.8 (2026-12-24)
+
+### Added
+- **🌐 Full-Page Offline Translation in Browser Extension (Chrome & Firefox)** — suggested by [@Mato-Z](https://github.com/Mato-Z) ([#9](https://github.com/wilderko/perfect-offline-translator/issues/9)):
+  - Added **🌐 Translate page** (with **Main content (`main`/`article`)** vs **Entire page (`body`)** scope selector) to the toolbar popup and right-click context menu (`🌐 Translate entire page (100% Offline)`), working with zero new browser permissions (strict `activeTab` + `scripting` on Chrome Web Store).
+  - Translates visible DOM text nodes sequentially in small batches so local models aren't overloaded, skips `script`/`style`/`code`/`pre`/inputs/hidden elements, preserves links and inline formatting, shows a floating Shadow-DOM progress bar with **Cancel**, and provides 1-click **↺ Show original / 🌐 Show translation** toggling.
+- **✋ Draggable & Viewport-Clamped Floating Translation Card (Browser Extension)** — suggested by [@Mato-Z](https://github.com/Mato-Z) ([#9](https://github.com/wilderko/perfect-offline-translator/issues/9)):
+  - Added pointer-event header dragging (`pointerdown`/`pointermove`/`pointerup` for mouse & touch) with a drag grip (`⋮⋮`), strict viewport clamping on drag, resize, and streaming growth, session position memory, and a **↺ Reset position** button.
+- **⚡ Opt-In Real-Time Translation Mode in Desktop Web GUI (Linux / macOS / Windows)** — suggested by [@Mato-Z](https://github.com/Mato-Z) ([#9](https://github.com/wilderko/perfect-offline-translator/issues/9)):
+  - Added an explicit **⚡ Real-time** toggle (**OFF by default** so local hardware isn't used unless opted in) with `650ms` typing debounce, deduplicated request signatures, automatic cancellation/discarding of superseded requests, and subtle status indicator while keeping manual **Translate (`Ctrl+Enter`)** available.
+- **🤖 Android Bound AIDL Translation Service for Third-Party Apps** — proposed by [@Datawav](https://github.com/Datawav) ([#4](https://github.com/wilderko/perfect-offline-translator/issues/4)):
+  - Exported `OfflineTranslationService` via intent action `app.offlinetranslator.action.TRANSLATE_SERVICE` (`ITranslationService.aidl` + `ITranslationCallback.aidl`) so external Android apps (e.g. messengers) can translate messages inline 100% offline while Perfect Offline Translator's UI stays closed.
+  - Supports auto-detect (`fromLanguage=""`), `getSupportedLanguages()`, `isModelInstalled()`, `cancel(requestId)`, 120s timeout, typed error codes (`ERROR_MODEL_NOT_DOWNLOADED`, `ERROR_UNSUPPORTED_LANGUAGE`, `ERROR_BUSY`, `ERROR_CANCELLED`, `ERROR_INPUT_TOO_LONG`, `ERROR_TIMEOUT`, etc.), and prompt-injection hardening (`PromptBuilder.sanitizeUntrustedText` + literal-data framing).
+
+### Fixed
+- **🐧 Linux 1-Line CLI Installer & Rootless Ollama Auto-Setup (Fedora & All Distros)** — reported by [@rzelnik](https://github.com/rzelnik) ([#10](https://github.com/wilderko/perfect-offline-translator/issues/10)):
+  - `install.sh` now automatically locates or installs local Ollama rootlessly into `~/.local` (official `ollama-linux-{amd64,arm64}.tar.zst` via `zstd`, falling back to `ollama.com/install.sh` when `sudo`/root is available), starts `ollama serve`, and pulls `translategemma:4b`.
+  - `_find_system_ollama_binary()` in `desktop_launcher.py` now also searches `~/.local/bin/ollama`, `/usr/local/bin/ollama`, `/usr/bin/ollama`, `/opt/ollama/bin/ollama`, and `/snap/bin/ollama` when launched from desktop menus with a minimal `PATH`.
+- **🖥️ Linux Dock Icon & Pinned Launcher Matching (`StartupWMClass`)** — reported by [@marian001](https://github.com/marian001) & analyzed by [@elkojo](https://github.com/elkojo) ([#3](https://github.com/wilderko/perfect-offline-translator/issues/3)):
+  - Both `install.sh` and `desktop_launcher.py` now align `StartupWMClass` in `~/.local/share/applications/app.offlinetranslator.desktop` with the actual Chromium/Chrome/Brave/Edge/Vivaldi `--app` Wayland/X11 window ID (`<browser>-127.0.0.1__-Default`), fixing generic dock icons and broken pinned launchers on COSMIC, GNOME, and KDE.
+- **📦 Linux CI Build Baseline (`ubuntu-22.04` / glibc 2.35) & Immediate Browser Exit Fallback** — suggested by [@elkojo](https://github.com/elkojo) ([#5](https://github.com/wilderko/perfect-offline-translator/issues/5)):
+  - Switched Linux standalone binary & AppImage CI builds from `ubuntu-latest` to `ubuntu-22.04` for broad glibc compatibility across Ubuntu 22.04/24.04, Pop!_OS, Debian 12+, and Fedora.
+  - Added immediate non-zero exit detection (`proc.poll()`) in Linux `_open_app_window()` so a broken browser wrapper cleanly falls through to the next browser or `xdg-open` with `system_env()`.
+
 ## v1.5.7 (2026-12-23)
 
 ### Added
