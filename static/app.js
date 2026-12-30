@@ -122,6 +122,17 @@
       no_local_model: "(Žiadny lokálny model)",
       stopped_by_user: "Zastavené používateľom",
       ollama_offline_msg: "Lokálny Ollama server nebeží na 127.0.0.1:11434. Nainštalujte Ollama (https://ollama.com/download) alebo spustite v termináli: ollama serve",
+      ollama_host_title: "🔌 Vlastná inštancia Ollama",
+      ollama_host_sub: "Ukážte aplikáciu na existujúcu inštanciu Ollama vo vašom sieti/na inom stroji namiesto 127.0.0.1:11434. Nechajte prázdne pre lokálny démon. Vyžaduje zaškrtnutý políčko nižšie.",
+      ollama_host_remote: "Povoliť nelokálne (LAN/remote) hostiteľstvo Ollama",
+      ollama_host_save: "Uložiť a pripojiť",
+      ollama_apikey_label: "Kľúč API",
+      ollama_apikey_hint: "Nechajte prázdne pre zachovanie aktuálneho kľúča. Uložený kľúč sa do prehliadača nikdy neodosiela.",
+      ollama_apikey_saved: "••••• kľúč uložený",
+      ollama_apikey_savetitle: "Kľúč API pre Ollama za autorizačnou proxy",
+      ollama_host_saved: "⚙️ Nastavenia Ollama uložené",
+      ollama_remote_saved: "🔌 Pripojené na vlastnú inštanciu Ollama",
+      ollama_host_error: "Nepodarilo sa uložiť nastavenia Ollama",
       backend_unreachable_msg: "Lokálny server Perfect Offline Translator nie je dostupný (možno bol proces ukončený). Spustite aplikáciu znova (napr. perfect-offline-translator).",
       glossary_empty: "Zatiaľ žiadne pojmy v glosári. Pridajte prvý pojem vyššie.",
       history_empty: "Žiadne záznamy v histórii.",
@@ -273,6 +284,17 @@
       no_local_model: "(No local model installed)",
       stopped_by_user: "Stopped by user",
       ollama_offline_msg: "Local Ollama server is not running on 127.0.0.1:11434. Install Ollama (https://ollama.com/download) or start it with: ollama serve",
+      ollama_host_title: "🔌 Self-hosted Ollama instance",
+      ollama_host_sub: "Point the app at an existing Ollama on your LAN/another machine instead of 127.0.0.1:11434. Leave blank for the local daemon. Requires the box below.",
+      ollama_host_remote: "Allow non-local (LAN/remote) Ollama host",
+      ollama_host_save: "Save & Connect",
+      ollama_apikey_label: "API key",
+      ollama_apikey_hint: "Leave blank to keep the current key. A saved key is never sent back to the browser.",
+      ollama_apikey_saved: "••••• key saved",
+      ollama_apikey_savetitle: "API key for Ollama behind an auth proxy",
+      ollama_host_saved: "⚙️ Ollama settings saved",
+      ollama_remote_saved: "🔌 Connected to self-hosted Ollama",
+      ollama_host_error: "Failed to save Ollama settings",
       backend_unreachable_msg: "Local Perfect Offline Translator server is unreachable (it may have been closed). Please restart the app (e.g. perfect-offline-translator).",
       glossary_empty: "No glossary terms yet. Add your first term above.",
       history_empty: "No history entries yet.",
@@ -753,7 +775,8 @@
       } else {
         badge.classList.add("offline-error");
         $("offline-badge-text").textContent = "Ollama offline";
-        showBanner(t("ollama_offline_msg"));
+        const host = (data.ollama && data.ollama.host) || "127.0.0.1:11434";
+        showBanner(t("ollama_offline_msg").replace("127.0.0.1:11434", host));
       }
 
       $("glossary-count-badge").textContent = (data.stats && data.stats.glossary_entries) || 0;
@@ -1977,6 +2000,7 @@
 
   $("settings-btn").addEventListener("click", () => {
     updateSettingsReadinessUI();
+    refreshOllamaHostFields();
     $("settings-modal").classList.remove("hidden");
   });
   $("settings-close-btn").addEventListener("click", () => $("settings-modal").classList.add("hidden"));
@@ -2061,6 +2085,56 @@
 
   $("update-banner-close").addEventListener("click", () => {
     $("update-banner").classList.add("hidden");
+  });
+
+  // ---- Self-hosted Ollama host ----
+  let ollamaKeyDirty = false;
+  function refreshOllamaHostFields() {
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((d) => {
+        const hostInput = $("ollama-host-input");
+        const keyInput = $("ollama-apikey-input");
+        const keyHint = $("ollama-apikey-hint");
+        const remoteCb = $("allow-remote-ollama-cb");
+        if (hostInput) hostInput.value = d.ollama_host || "";
+        if (remoteCb) remoteCb.checked = !!d.allow_remote_ollama;
+        // Never prefill the secret; show that one is stored instead.
+        if (keyInput) keyInput.value = "";
+        ollamaKeyDirty = false;
+        if (keyHint) {
+          keyHint.textContent = d.ollama_has_api_key
+            ? t("ollama_apikey_saved")
+            : t("ollama_apikey_hint");
+        }
+      })
+      .catch(() => {});
+  }
+
+  $("ollama-apikey-input").addEventListener("input", () => { ollamaKeyDirty = true; });
+
+  $("save-ollama-host-btn").addEventListener("click", async () => {
+    const host = $("ollama-host-input").value.trim().replace(/\/+$/, "");
+    const allowRemote = !!$("allow-remote-ollama-cb").checked;
+    const body = { ollama_host: host, allow_remote_ollama: allowRemote };
+    // Only send the key when the user actually edited it (blank = keep current, not clear).
+    if (ollamaKeyDirty) body.api_key = $("ollama-apikey-input").value.trim();
+    try {
+      const r = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const d = await r.json();
+      const msg = r.ok
+        ? allowRemote && d.ollama_remote
+          ? t("ollama_remote_saved")
+          : t("ollama_host_saved")
+        : t("ollama_host_error");
+      showToast(msg);
+      refreshOllamaHostFields();
+      bootstrap(); // refresh model list + status against the new host
+    } catch (_) {}
   });
 
   $("ui-lang-btn").addEventListener("click", () => {

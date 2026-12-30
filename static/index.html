@@ -622,6 +622,22 @@
       </div>
 
       <div class="lockdown-card" style="margin-top: 0.75rem; flex-direction: column; align-items: flex-start; gap: 0.35rem;">
+        <strong data-i18n="ollama_host_title">🔌 Self-hosted Ollama instance</strong>
+        <div class="muted small" data-i18n="ollama_host_sub">Point the app at an existing Ollama on your LAN/another machine instead of 127.0.0.1:11434. Leave blank for the local daemon. Requires the box below.</div>
+        <input type="text" id="ollama-host-input" placeholder="http://192.168.1.50:11434" autocomplete="off" spellcheck="false" style="width:100%; font-family: ui-monospace, monospace;" />
+        <label style="display: flex; gap: 0.5rem; align-items: baseline; width: 100%;" for="ollama-apikey-input">
+          <span data-i18n="ollama_apikey_label" style="flex: 0 0 auto;">API key</span>
+          <input type="password" id="ollama-apikey-input" placeholder="sk-… (for Ollama behind an auth proxy)" autocomplete="off" spellcheck="false" style="flex: 1 1 auto; font-family: ui-monospace, monospace;" />
+        </label>
+        <div id="ollama-apikey-hint" class="muted small" data-i18n="ollama_apikey_hint">Leave blank to keep the current key. A saved key is never sent back to the browser.</div>
+        <span class="checkbox-pill" style="display: flex; gap: 0.5rem; align-items: center;" data-i18n-title="ollama_apikey_savetitle">
+          <input type="checkbox" id="allow-remote-ollama-cb" style="width:18px; height:18px; accent-color: var(--success); cursor:pointer;" />
+          <span data-i18n="ollama_host_remote">Allow non-local (LAN/remote) Ollama host</span>
+        </span>
+        <button id="save-ollama-host-btn" class="btn btn-primary btn-sm" type="button" data-i18n="ollama_host_save">Save &amp; Connect</button>
+      </div>
+
+      <div class="lockdown-card" style="margin-top: 0.75rem; flex-direction: column; align-items: flex-start; gap: 0.35rem;">
         <strong data-i18n="plugin_tip_title">⚡ Highlight-to-Translate Plugin</strong>
         <div class="muted small" data-i18n="plugin_tip_body">Load the bundled <code>browser-extension/</code> in Chrome, Brave, Edge, or Firefox (or run our Linux/macOS/Windows hotkey helper) to translate highlighted text on any webpage or app 100% offline!</div>
       </div>

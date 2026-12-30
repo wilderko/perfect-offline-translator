@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .config import ALLOW_NON_LOOPBACK, DEFAULT_OLLAMA_HOST
+from .config import load_ollama_config
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -94,15 +94,24 @@ def detect_model_profile(model_name: str, family: str = "") -> str:
 
 
 class OllamaClient:
-    """HTTP client talking exclusively to a local Ollama server."""
+    """HTTP client talking to a local (or, when explicitly enabled, self-hosted) Ollama server."""
 
     def __init__(
         self,
-        base_url: str = DEFAULT_OLLAMA_HOST,
-        allow_non_loopback: bool = ALLOW_NON_LOOPBACK,
+        base_url: str | None = None,
+        allow_non_loopback: bool | None = None,
+        api_key: str | None = None,
         timeout: float = 300.0,
     ) -> None:
+        # Unspecified args resolve to the effective persisted/env config so every
+        # entry point (server, launcher, CLI, GTK) honors the UI setting for free.
+        if base_url is None or allow_non_loopback is None or api_key is None:
+            cfg = load_ollama_config()
+            base_url = base_url if base_url is not None else cfg["host"]
+            allow_non_loopback = allow_non_loopback if allow_non_loopback is not None else cfg["allow_remote"]
+            api_key = api_key if api_key is not None else cfg["api_key"]
         self.base_url = base_url.rstrip("/")
+        self.api_key = api_key or ""
         self.timeout = timeout
         parsed = urlparse(self.base_url)
         host = (parsed.hostname or "").lower()
@@ -112,10 +121,16 @@ class OllamaClient:
                 "Perfect Offline Translator enforces 100% offline loopback operation."
             )
 
+    def _client(self, timeout: float) -> "httpx.Client":
+        """Build an httpx client, attaching a Bearer token when an api_key is set
+        (Ollama-compatible endpoint behind an auth proxy)."""
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        return httpx.Client(timeout=timeout, trust_env=False, headers=headers)
+
     def health(self) -> dict[str, Any]:
         """Check if local Ollama daemon is up and return version info."""
         try:
-            with httpx.Client(timeout=3.0, trust_env=False) as client:
+            with self._client(3.0) as client:
                 r = client.get(f"{self.base_url}/api/version")
                 r.raise_for_status()
                 data = r.json()
@@ -126,7 +141,7 @@ class OllamaClient:
     def list_models(self) -> list[ModelInfo]:
         """Return all models known to local Ollama with offline/cloud classification."""
         try:
-            with httpx.Client(timeout=5.0, trust_env=False) as client:
+            with self._client(5.0) as client:
                 r = client.get(f"{self.base_url}/api/tags")
                 r.raise_for_status()
                 payload = r.json()
@@ -253,7 +268,7 @@ class OllamaClient:
         pending = ""
 
         try:
-            with httpx.Client(timeout=self.timeout, trust_env=False) as client:
+            with self._client(self.timeout) as client:
                 with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as resp:
                     if resp.status_code >= 400:
                         body = resp.read().decode("utf-8", errors="replace")
@@ -324,7 +339,7 @@ class OllamaClient:
         if model_name.lower().endswith(":cloud") or "-cloud" in model_name.lower():
             raise OfflineViolationError("Refusing to pull a cloud-routed model.")
         payload = {"name": model_name, "stream": True}
-        with httpx.Client(timeout=None, trust_env=False) as client:
+        with self._client(None) as client:
             with client.stream("POST", f"{self.base_url}/api/pull", json=payload) as resp:
                 if resp.status_code == 412:
                     raise OllamaConnectionError(

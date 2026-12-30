@@ -470,6 +470,57 @@ class TestEngineAndApi(unittest.TestCase):
         self.assertEqual(one["preview_pairs"], [("a" * 100, "b" * 10)])
         self.assertTrue(one["preview_pairs_truncated"])
 
+    def test_settings_post_persists_self_hosted_ollama(self):
+        from offlinetranslator import config
+
+        cfg_dir = self.store.db_path.parent
+        # Point at a self-hosted Ollama on the LAN behind an auth proxy, with a key.
+        r = self.client.post(
+            "/api/settings",
+            json={
+                "ollama_host": "http://192.168.1.50:11434/",
+                "allow_remote_ollama": True,
+                "api_key": "sk-secret",
+            },
+        )
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertEqual(d["ollama_host"], "http://192.168.1.50:11434")
+        self.assertTrue(d["allow_remote_ollama"])
+        self.assertTrue(d["ollama_remote"])
+        # Secret presence is exposed, but the secret itself never returns to the browser.
+        self.assertTrue(d["ollama_has_api_key"])
+        self.assertNotIn("api_key", d)
+
+        # Persisted to the sibling JSON and honored by a fresh no-arg client.
+        cfg = config.load_ollama_config(cfg_dir)
+        self.assertEqual(cfg["host"], "http://192.168.1.50:11434")
+        self.assertTrue(cfg["allow_remote"])
+        self.assertEqual(cfg["api_key"], "sk-secret")
+        self.assertEqual(OllamaClient(base_url=cfg["host"], allow_non_loopback=cfg["allow_remote"], api_key=cfg["api_key"]).base_url, cfg["host"])
+
+        # A non-loopback host without the remote toggle is rejected, not persisted.
+        bad = self.client.post(
+            "/api/settings",
+            json={"ollama_host": "http://10.0.0.9:11434", "allow_remote_ollama": False},
+        )
+        self.assertEqual(bad.status_code, 200)  # endpoint stays up; the bad client is ignored
+        cfg2 = config.load_ollama_config(cfg_dir)
+        self.assertNotEqual(cfg2["host"], "http://10.0.0.9:11434")
+
+    def test_ollama_api_key_is_preserved_when_absent_and_cleared_when_blank(self):
+        from offlinetranslator import config
+
+        cfg_dir = self.store.db_path.parent
+        config.save_ollama_config(host="http://127.0.0.1:11434", api_key="sk-abc", data_dir=cfg_dir)
+        # POST that omits api_key keeps the stored key untouched.
+        self.client.post("/api/settings", json={"ollama_host": "http://127.0.0.1:11434", "allow_remote_ollama": True})
+        self.assertEqual(config.load_ollama_config(cfg_dir)["api_key"], "sk-abc")
+        # An explicit empty api_key clears it.
+        self.client.post("/api/settings", json={"api_key": ""})
+        self.assertEqual(config.load_ollama_config(cfg_dir)["api_key"], "")
+
+
 
 def mock_budget(module, chars):
     from unittest import mock

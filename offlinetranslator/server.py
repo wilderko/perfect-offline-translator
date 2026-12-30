@@ -17,6 +17,7 @@ from flask_cors import CORS
 from . import __app_name__, __version__
 from .config import (
     DATA_DIR,
+    DEFAULT_OLLAMA_HOST,
     DEFAULT_SERVER_HOST,
     DEFAULT_SERVER_PORT,
     IS_PORTABLE,
@@ -26,6 +27,8 @@ from .config import (
     STATIC_DIR,
     TONES,
     get_language,
+    load_ollama_config,
+    save_ollama_config,
 )
 from .documents import (
     SUPPORTED_EXTENSIONS,
@@ -910,6 +913,7 @@ def create_app(
 
     @app.route("/api/settings", methods=["GET", "POST"])
     def app_settings() -> Response:
+        nonlocal client
         if request.method == "POST":
             body = request.get_json(silent=True) or {}
             if "network_lockdown" in body:
@@ -918,6 +922,29 @@ def create_app(
                 _set_double_copy_enabled(bool(body["double_copy_hotkey"]))
             if "update_check" in body:
                 _set_update_check_enabled(bool(body["update_check"]))
+            # Self-hosted Ollama: validate the new client first, then persist + swap live.
+            if any(k in body for k in ("ollama_host", "allow_remote_ollama", "api_key")):
+                eff = save_ollama_config(
+                    host=body["ollama_host"].strip() if isinstance(body.get("ollama_host"), str) else None,
+                    allow_remote=bool(body["allow_remote_ollama"]) if "allow_remote_ollama" in body else None,
+                    # api_key absent = keep the stored key; present-empty string = clear it.
+                    api_key=body["api_key"].strip() if "api_key" in body else None,
+                    data_dir=store.db_path.parent,
+                )
+                try:
+                    new_client = OllamaClient(
+                        base_url=eff["host"],
+                        allow_non_loopback=eff["allow_remote"],
+                        api_key=eff["api_key"],
+                    )
+                except OfflineViolationError:
+                    # Invalid (e.g. non-loopback host without the remote toggle):
+                    # revert host/remote to a bootable loopback config so the next launch works.
+                    save_ollama_config(host=client.base_url, allow_remote=True, data_dir=store.db_path.parent)
+                else:
+                    client = new_client
+                    eng.ollama = new_client
+        cfg = load_ollama_config(store.db_path.parent)
         return jsonify(
             {
                 "network_lockdown": _is_network_locked(),
@@ -927,6 +954,11 @@ def create_app(
                 "ocr": ocr_status(),
                 "tts_installed_count": len(tts_mgr.list_installed_ids()),
                 "stt_installed_count": len(stt_mgr.list_installed_ids()),
+                "ollama_host": cfg["host"],
+                "allow_remote_ollama": cfg["allow_remote"],
+                "ollama_remote": cfg["host"] != DEFAULT_OLLAMA_HOST and cfg["allow_remote"],
+                # Never echo the secret to the browser; expose presence only.
+                "ollama_has_api_key": bool(cfg["api_key"]),
             }
         )
 

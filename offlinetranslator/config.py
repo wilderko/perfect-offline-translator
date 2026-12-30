@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 STATIC_DIR = BASE_DIR / "static"
@@ -101,6 +103,61 @@ ALLOW_NON_LOOPBACK = (
     or os.environ.get("LINGUALOCAL_ALLOW_REMOTE_OLLAMA")
     or "0"
 ) == "1"
+
+
+# Persisted self-hosted Ollama setting. A user can point the app at an existing
+# self-hosted Ollama instance (LAN / remote) via the UI; the choice is stored in
+# a small JSON file next to the DB, overriding the env-var default on every launch.
+OLLAMA_CONFIG_FILE = DATA_DIR / ".ollama_config"
+
+
+def load_ollama_config(data_dir: Path | str | None = None) -> dict[str, Any]:
+    """Return the effective Ollama config {host, allow_remote, api_key}.
+
+    Priority: persisted .ollama_config > env vars > defaults. Missing/corrupt
+    file falls back silently to the env/default loopback config. `api_key` lets
+    the app reach an Ollama-compatible endpoint behind an auth proxy."""
+    host = DEFAULT_OLLAMA_HOST
+    allow = ALLOW_NON_LOOPBACK
+    api_key = os.environ.get("OFFLINETRANSLATOR_OLLAMA_API_KEY") or os.environ.get(
+        "LINGUALOCAL_OLLAMA_API_KEY"
+    ) or ""
+    cfg_file = (Path(data_dir) if data_dir else DATA_DIR) / ".ollama_config"
+    try:
+        raw = json.loads(cfg_file.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            if raw.get("host"):
+                host = str(raw["host"]).strip().rstrip("/")
+            if "allow_remote" in raw:
+                allow = bool(raw["allow_remote"])
+            if "api_key" in raw:
+                api_key = str(raw.get("api_key") or "")
+    except (OSError, ValueError):
+        pass
+    return {"host": host, "allow_remote": allow, "api_key": api_key}
+
+
+def save_ollama_config(
+    host: str | None = None,
+    allow_remote: bool | None = None,
+    api_key: str | None = None,
+    data_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Persist the Ollama host + remote toggle + api_key, preserving unset fields.
+
+    Returns the effective config. `api_key=None` leaves the stored key untouched;
+    `api_key=""` clears it."""
+    current = load_ollama_config(data_dir)
+    host = (host or current["host"]).strip().rstrip("/") if host is not None else current["host"]
+    allow = bool(allow_remote) if allow_remote is not None else current["allow_remote"]
+    key = "" if api_key == "" else (str(api_key) if api_key is not None else current["api_key"])
+    cfg_file = (Path(data_dir) if data_dir else DATA_DIR) / ".ollama_config"
+    cfg_file.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"host": host, "allow_remote": allow}
+    if key:
+        payload["api_key"] = key
+    cfg_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return {"host": host, "allow_remote": allow, "api_key": key}
 
 PROJECT_INFO: dict[str, str] = {
     "website": "https://offlinetranslator.app",
