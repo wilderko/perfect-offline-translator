@@ -15,6 +15,17 @@ from .config import ALLOW_NON_LOOPBACK, DEFAULT_OLLAMA_HOST
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 
+# Hugging Face converts the Jinja chat template of the Hy-MT 1.8B GGUFs into a broken Ollama
+# template without a prompt slot, so the model never sees the text and answers with nonsense.
+# This is Tencent's official template in Ollama syntax (Ollama adds the BOS token itself).
+_HYMT_TOKEN_PREFIX = "<｜hy_"
+_HYMT_TEMPLATE = (
+    "{{ if .System }}{{ .System }}<｜hy_place▁holder▁no▁3｜>{{ end }}"
+    "{{ if .Prompt }}<｜hy_User｜>{{ .Prompt }}{{ end }}"
+    "<｜hy_Assistant｜>{{ .Response }}<｜hy_place▁holder▁no▁2｜>"
+)
+_HYMT_STOP_TOKENS = ["<｜hy_place▁holder▁no▁2｜>", "<｜hy_place▁holder▁no▁8｜>"]
+
 
 class OfflineViolationError(RuntimeError):
     """Raised when a remote Ollama host or cloud-routed model is requested."""
@@ -93,6 +104,12 @@ def detect_model_profile(model_name: str, family: str = "") -> str:
     if "gemma" in fam and "translate" in low:
         return "translategemma"
     return "llm"
+
+
+def _is_broken_hymt_template(template: str) -> bool:
+    """True for a Hy-MT 1.8B template that has no slot for the user's text."""
+    has_prompt_slot = re.search(r"{{-?\s*(\.Prompt|\$?\.Content|\$\w+\.Content)\b", template) is not None
+    return _HYMT_TOKEN_PREFIX in template and not has_prompt_slot
 
 
 class OllamaClient:
@@ -232,6 +249,7 @@ class OllamaClient:
     ) -> Generator[dict[str, Any], None, None]:
         """Stream chat completion chunks from local Ollama, stripping any <think> tags."""
         self.assert_offline_model(model)
+        self._repair_hymt_template(model)
 
         low_name = (model or "").lower()
         is_vulgar = "vulgar" in low_name
@@ -326,6 +344,32 @@ class OllamaClient:
         text = _THINK_TAG_RE.sub("", "".join(parts)).strip()
         return text, stats
 
+    def _repair_hymt_template(self, model_name: str) -> None:
+        """Replace the broken template of an installed Hy-MT 1.8B model (local, reuses the weights)."""
+        if detect_model_profile(model_name) != "hymt":
+            return
+        try:
+            with httpx.Client(timeout=self.timeout, trust_env=False) as client:
+                shown = client.post(f"{self.base_url}/api/show", json={"model": model_name})
+                if shown.status_code >= 400 or not _is_broken_hymt_template(shown.json().get("template") or ""):
+                    return
+                created = client.post(
+                    f"{self.base_url}/api/create",
+                    json={
+                        "model": model_name,
+                        "from": model_name,
+                        "template": _HYMT_TEMPLATE,
+                        "parameters": {"stop": _HYMT_STOP_TOKENS},
+                        "stream": False,
+                    },
+                )
+        except httpx.ConnectError:
+            return  # Ollama is down: the caller's own request reports that.
+        if created.status_code >= 400:
+            raise OllamaConnectionError(
+                f"Could not repair the prompt template of {model_name!r} ({created.status_code}): {created.text}"
+            )
+
     def pull_model_stream(self, model_name: str) -> Generator[dict[str, Any], None, None]:
         """Stream progress while pulling an offline model into local Ollama (requires internet during pull only)."""
         if model_name.lower().endswith(":cloud") or "-cloud" in model_name.lower():
@@ -354,6 +398,7 @@ class OllamaClient:
                         "total": total,
                         "percent": pct,
                     }
+        self._repair_hymt_template(model_name)
 
 
 def _filter_think_stream(
