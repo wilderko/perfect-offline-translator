@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.7.5] - 2027-01-02
+
+### Added & Fixed
+- **🎙️ Import Local Sherpa-ONNX TTS Voice on Android (Issue #13 by `@tikoboss`)**:
+  - Added an **Import Local Voice** button in **Models → Offline Neural Voices (TTS)** that works 100% offline (even with Offline Network Lockdown enabled).
+  - Supports both **SAF Folder picker** (`OpenDocumentTree`, recursively copying `espeak-ng-data/` & `dict/`) and **Files / Archive picker** (`OpenMultipleDocuments`, supporting individual model files as well as `.tar.bz2`, `.tar.gz`, `.tgz`, and `.zip` archives with Zip-Slip path-traversal protection).
+  - Full support for **Piper / VITS** (`.onnx` + `.onnx.json` with automatic `tokens.txt` generation from `phoneme_id_map`, or `.onnx` + `tokens.txt`), **Matcha** (`OfflineTtsMatchaModelConfig`: acoustic `.onnx` + vocoder `.onnx` + `tokens.txt`), and **Kokoro** (`.onnx` + `voices.bin` + `tokens.txt`).
+  - Imported voices persist in app storage with a **Local** badge, appear at the top of the voice list with **Switch** / **Delete** controls, and are directly selectable in the Document Voice Reader speaker picker.
+- **🍎 Native macOS Intel (x86_64) Binary & `.dmg` Build (Issue #14 by `@kiblik`)**:
+  - Added a native Intel x86_64 macOS target (`macos-15-intel`) to `.github/workflows/release-desktop.yml` alongside Apple Silicon (`arm64`), publishing `Perfect-Offline-Translator-macos-x64.dmg`, `perfect-offline-translator-macos-x64-app.zip`, and `perfect-offline-translator-macos-x64` with full `--smoke-test` verification and updated download links on `offlinetranslator.app` and `README.md`.
+- **📦 Synchronized macOS `Info.plist` App Version (Issue #19 by `@kiblik`)**:
+  - Synchronized `CFBundleShortVersionString` and `CFBundleVersion` in `macos/Perfect Offline Translator.app/Contents/Info.plist`, wired automatic plist patching into `scripts/build_desktop_packages.py` (`--sync-plist` / `--patch-plist`), `macos/install-macos.sh`, and CI before `codesign`, and added unit tests so bundle versions can never drift out of sync.
+
 ## [1.7.4] - 2027-01-02
 
 ### Added & Improved

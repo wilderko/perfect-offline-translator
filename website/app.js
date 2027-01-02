@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const VERSION = "1.7.4";
+  const VERSION = "1.7.5";
   const RELEASE_BASE = `https://github.com/wilderko/perfect-offline-translator/releases/download/v${VERSION}`;
 
   const EXAMPLE_SOURCES = [
@@ -441,7 +441,7 @@
 
     if (!BUNDLES[matched]) {
       try {
-        const resp = await fetch(`/i18n/${encodeURIComponent(matched)}.json?v=153e`);
+        const resp = await fetch(`/i18n/${encodeURIComponent(matched)}.json?v=175`);
         if (resp.ok) {
           const parsed = await resp.json();
           if (parsed && typeof parsed === "object") {
