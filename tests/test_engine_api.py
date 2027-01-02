@@ -16,13 +16,17 @@ from offlinetranslator.engine import (
     protect_inline_tokens,
     restore_inline_tokens,
 )
+from offlinetranslator import config
 from offlinetranslator.ollama_client import (
     ModelInfo,
     OfflineViolationError,
     OllamaClient,
+    OllamaConnectionError,
     _filter_think_stream,
     is_cloud_model_entry,
 )
+import offlinetranslator.openai_client as openai_client_mod
+from offlinetranslator.openai_client import OpenAIClient, _normalize_openai_base_url
 from offlinetranslator.server import create_app
 from offlinetranslator.storage import LocalStorage
 
@@ -540,6 +544,190 @@ class TestEngineAndApi(unittest.TestCase):
         r2 = self.client.post("/api/settings", json={"api_key": ""})
         self.assertEqual(r2.status_code, 200)
         self.assertEqual(config.load_ollama_config(cfg_dir)["api_key"], "")
+
+
+class TestOpenAIBackend(unittest.TestCase):
+    """OpenAI-compatible backend: config selection, live swap, lockdown, scheme checks, SSE parsing."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg_dir = Path(self.tmp.name)
+        self.store = LocalStorage(Path(self.tmp.name) / "test.db")
+        self.app = create_app(storage=self.store)
+        self.client = self.app.test_client()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_favicon_routes_serve_png(self) -> None:
+        r_ico = self.client.get("/favicon.ico")
+        self.assertEqual(r_ico.status_code, 200)
+        self.assertTrue(r_ico.data.startswith(b"\x89PNG\r\n\x1a\n"))
+        r_png = self.client.get("/static/favicon.png")
+        self.assertEqual(r_png.status_code, 200)
+        self.assertTrue(r_png.data.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_factory_selects_backend(self) -> None:
+        config.save_ollama_config(
+            backend="openai",
+            openai_base_url="https://api.openai.com/v1",
+            openai_model="my-model",
+            data_dir=self.cfg_dir,
+        )
+        self.assertIsInstance(config.create_engine_client(self.cfg_dir), OpenAIClient)
+        config.save_ollama_config(backend="ollama", data_dir=self.cfg_dir)
+        self.assertIsInstance(config.create_engine_client(self.cfg_dir), OllamaClient)
+
+    def test_default_openai_base_url_is_loopback(self) -> None:
+        cfg = config.load_ollama_config(self.cfg_dir)
+        self.assertTrue(cfg["openai_base_url"].startswith("http://127.0.0.1:"))
+
+    def test_settings_post_switches_to_openai_and_back(self) -> None:
+        r = self.client.post(
+            "/api/settings",
+            json={
+                "backend": "openai",
+                "openai_base_url": "https://api.openai.com",
+                "openai_model": "my-model",
+                "openai_api_key": "sk-secret",
+            },
+        )
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertEqual(d["backend"], "openai")
+        self.assertTrue(d["openai_has_api_key"])
+        # The secret is never echoed to the browser.
+        self.assertNotIn("openai_api_key", d)
+        cfg = config.load_ollama_config(self.cfg_dir)
+        self.assertEqual(cfg["backend"], "openai")
+        self.assertEqual(cfg["openai_base_url"], "https://api.openai.com")
+        self.assertEqual(cfg["openai_api_key"], "sk-secret")
+        # Switch back to Ollama via the persisted-config POST.
+        r2 = self.client.post("/api/settings", json={"backend": "ollama", "allow_remote_ollama": True})
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(config.load_ollama_config(self.cfg_dir)["backend"], "ollama")
+        self.assertIsInstance(config.create_engine_client(self.cfg_dir), OllamaClient)
+
+    def test_openai_invalid_url_and_schemes_are_rejected(self) -> None:
+        for bad_url in (
+            "file:///etc/passwd",
+            "file://localhost/etc/passwd",
+            "ftp://example.com/v1",
+            "gopher://127.0.0.1:6379/v1",
+        ):
+            r = self.client.post("/api/settings", json={"backend": "openai", "openai_base_url": bad_url})
+            self.assertEqual(r.status_code, 400, f"Expected 400 for {bad_url!r}")
+
+    def test_network_lockdown_blocks_remote_openai_but_allows_loopback(self) -> None:
+        self.client.post("/api/settings", json={"network_lockdown": True})
+        # Remote OpenAI endpoint is blocked under Lockdown (403)
+        blocked = self.client.post(
+            "/api/settings",
+            json={"backend": "openai", "openai_base_url": "https://api.openai.com/v1"},
+        )
+        self.assertEqual(blocked.status_code, 403)
+        # Local loopback llama-server / LM Studio is allowed under Lockdown (200)
+        allowed = self.client.post(
+            "/api/settings",
+            json={"backend": "openai", "openai_base_url": "http://127.0.0.1:8080/v1", "openai_model": "tg4b"},
+        )
+        self.assertEqual(allowed.status_code, 200)
+
+        # Runtime enforcement: if remote OpenAI was configured first, enabling Lockdown blocks calls immediately
+        self.client.post("/api/settings", json={"network_lockdown": False})
+        r_ok = self.client.post(
+            "/api/settings",
+            json={"backend": "openai", "openai_base_url": "https://api.openai.com/v1", "openai_model": "m"},
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        self.client.post("/api/settings", json={"network_lockdown": True})
+        remote_c = config.create_engine_client(self.cfg_dir)
+        self.assertIsInstance(remote_c, OpenAIClient)
+        with self.assertRaises(OfflineViolationError):
+            remote_c.list_models()
+        with self.assertRaises(OfflineViolationError):
+            list(remote_c.chat_stream("m", [{"role": "user", "content": "hi"}]))
+        h = remote_c.health()
+        self.assertFalse(h["online"])
+        self.assertIn("Lockdown", h["error"])
+
+    def test_openai_endpoint_cannot_pull(self) -> None:
+        c = OpenAIClient(base_url="https://api.openai.com/v1", model="my-model", data_dir=self.cfg_dir)
+        with self.assertRaises(OllamaConnectionError):
+            list(c.pull_model_stream("translategemma:4b"))
+
+    def test_normalize_openai_base_url(self) -> None:
+        self.assertEqual(_normalize_openai_base_url("https://api.openai.com"), "https://api.openai.com/v1")
+        self.assertEqual(_normalize_openai_base_url("https://api.openai.com/v1"), "https://api.openai.com/v1")
+        self.assertEqual(_normalize_openai_base_url("https://api.openai.com/v1/"), "https://api.openai.com/v1")
+        self.assertEqual(_normalize_openai_base_url("http://localhost:8080/v1"), "http://localhost:8080/v1")
+
+    def test_openai_chat_stream_parses_sse_and_retries_without_stream_options(self) -> None:
+        import httpx
+
+        sse = (
+            b'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n'
+            + b'data: {"choices":[{"delta":{"content":" world"}}]}\n\n'
+            + b'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"completion_tokens":2}}\n\n'
+            + b"data: [DONE]\n\n"
+        )
+        seen_payloads: list[dict[str, Any]] = []
+
+        def handler(req: httpx.Request):
+            body = json.loads(req.content.decode("utf-8"))
+            seen_payloads.append(body)
+            if "stream_options" in body:
+                return httpx.Response(400, content=b'{"error":"unknown field stream_options"}')
+            return httpx.Response(200, content=sse)
+
+        real_client = httpx.Client
+
+        def factory(*a, **kw):
+            kw.pop("transport", None)
+            return real_client(transport=httpx.MockTransport(handler), *a, **kw)
+
+        openai_client_mod.httpx.Client = factory
+        try:
+            c = OpenAIClient(base_url="https://api.example.com/v1", api_key="k", model="my-model", data_dir=self.cfg_dir)
+            events = list(c.chat_stream("my-model", [{"role": "user", "content": "hi"}]))
+        finally:
+            openai_client_mod.httpx.Client = real_client
+        self.assertEqual(len(seen_payloads), 2)
+        self.assertNotIn("stream_options", seen_payloads[1])
+        texts = "".join(e["text"] for e in events if e["type"] == "token")
+        self.assertEqual(texts, "Hello world")
+        done = [e for e in events if e["type"] == "done"]
+        self.assertEqual(done[-1]["eval_count"], 2)
+
+    def test_openai_uses_same_model_evaluation_as_ollama(self) -> None:
+        import httpx
+
+        from offlinetranslator.ollama_client import build_model_info
+
+        models_json = b'{"data":[{"id":"translategemma:4b"},{"id":"deepseek-r1:7b"},{"id":"text-embedding-3-small"}]}'
+
+        def handler(_req):
+            return httpx.Response(200, content=models_json)
+
+        real = httpx.Client
+        openai_client_mod.httpx.Client = lambda *a, **kw: real(
+            transport=httpx.MockTransport(handler), **{k: v for k, v in kw.items() if k != "transport"}
+        )
+        try:
+            c = OpenAIClient(base_url="https://host.example/v1", model="", data_dir=self.cfg_dir)
+            by = {m.name: m for m in c.list_models()}
+            picked = c.pick_default_model()
+        finally:
+            openai_client_mod.httpx.Client = real
+        self.assertTrue(by["translategemma:4b"].is_translation_specialized)
+        self.assertTrue(by["deepseek-r1:7b"].supports_thinking)
+        self.assertTrue(by["text-embedding-3-small"].is_embedding_only)
+        self.assertFalse(by["translategemma:4b"].is_cloud)
+        self.assertEqual(picked, "translategemma:4b")
+        self.assertEqual(
+            build_model_info("translategemma:4b", 0, "", "", "", ("completion",), is_cloud=False, remote_host="x").is_translation_specialized,
+            by["translategemma:4b"].is_translation_specialized,
+        )
 
 
 def mock_budget(module, chars):

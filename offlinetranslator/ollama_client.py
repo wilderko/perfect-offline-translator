@@ -107,6 +107,71 @@ def detect_model_profile(model_name: str, family: str = "") -> str:
     return "llm"
 
 
+def build_model_info(
+    name: str,
+    size_bytes: int,
+    parameter_size: str,
+    quantization: str,
+    family: str,
+    capabilities: tuple[str, ...],
+    *,
+    is_cloud: bool,
+    remote_host: str = "",
+) -> ModelInfo:
+    """Classify a model entry with the SAME evaluation both backends use.
+
+    Ollama and OpenAI-compatible endpoints advertise models differently, but the flags
+    that drive the UI (embedding-only, translation-specialized, thinking) and default
+    ranking must agree, so both clients funnel their entries through this one helper.
+    """
+    caps = tuple(capabilities or ())
+    low = (name or "").lower()
+    is_embed = (
+        ("embedding" in caps and "completion" not in caps)
+        or ("embed" in low and "completion" not in caps)
+    )
+    specialized = detect_model_profile(name, family) in {"translategemma", "hymt"}
+    supports_thinking = "thinking" in caps or any(
+        tag in low for tag in ("qwen4", "qwen3", "deepseek-r1", "qwq")
+    )
+    return ModelInfo(
+        name=name,
+        size_bytes=int(size_bytes or 0),
+        parameter_size=parameter_size or "",
+        quantization=quantization or "",
+        family=family or "",
+        capabilities=caps,
+        is_cloud=is_cloud,
+        is_embedding_only=is_embed,
+        is_translation_specialized=specialized,
+        supports_thinking=supports_thinking,
+        remote_host=remote_host or "",
+    )
+
+
+def rank_model(m: ModelInfo) -> tuple[int, int, int]:
+    """Priority for auto-selecting a default translation model (shared by both backends)."""
+    low = m.name.lower()
+    if "vulgar" in low:
+        return (9, 0, m.size_bytes)
+    if "translategemma:4b" in low:
+        return (0, 0, m.size_bytes)
+    if "translategemma" in low:
+        return (1, 0, m.size_bytes)
+    if m.is_translation_specialized:
+        return (2, 0, m.size_bytes)
+    if "qwen4" in low and ("abliterated" in low or "uncensored" in low):
+        return (3, 0, m.size_bytes)
+    return (4, 0, m.size_bytes)
+
+
+def select_default(usable: list[ModelInfo], error_msg: str) -> str:
+    """Return the highest-ranked usable model name, or raise OllamaConnectionError."""
+    if not usable:
+        raise OllamaConnectionError(error_msg)
+    return sorted(usable, key=rank_model)[0].name
+
+
 def _is_broken_hymt_template(template: str) -> bool:
     """True for a Hy-MT 1.8B template that has no slot for the user's text."""
     has_prompt_slot = re.search(r"{{-?\s*(\.Prompt|\$?\.Content|\$\w+\.Content)\b", template) is not None
@@ -177,33 +242,16 @@ class OllamaClient:
 
         models: list[ModelInfo] = []
         for entry in payload.get("models", []):
-            name = entry.get("name", "")
             details = entry.get("details") or {}
-            caps = tuple(entry.get("capabilities") or ())
-            cloud = is_cloud_model_entry(entry)
-            # Embedding-only check: either explicit capabilities without completion, or known embed name
-            low = name.lower()
-            is_embed = (
-                ("embedding" in caps and "completion" not in caps)
-                or ("embed" in low and "completion" not in caps)
-            )
-            family = details.get("family") or ""
-            specialized = detect_model_profile(name, family) in {"translategemma", "hymt"}
-            supports_thinking = "thinking" in caps or any(
-                tag in low for tag in ("qwen4", "qwen3", "deepseek-r1", "qwq")
-            )
             models.append(
-                ModelInfo(
-                    name=name,
-                    size_bytes=int(entry.get("size") or 0),
+                build_model_info(
+                    name=entry.get("name", ""),
+                    size_bytes=entry.get("size") or 0,
                     parameter_size=details.get("parameter_size") or "",
                     quantization=details.get("quantization_level") or "",
-                    family=family,
-                    capabilities=caps,
-                    is_cloud=cloud,
-                    is_embedding_only=is_embed,
-                    is_translation_specialized=specialized,
-                    supports_thinking=supports_thinking,
+                    family=details.get("family") or "",
+                    capabilities=tuple(entry.get("capabilities") or ()),
+                    is_cloud=is_cloud_model_entry(entry),
                     remote_host=entry.get("remote_host") or "",
                 )
             )
@@ -212,29 +260,10 @@ class OllamaClient:
     def pick_default_model(self) -> str:
         """Pick the best available strictly-offline local model for translation."""
         usable = [m for m in self.list_models() if m.is_usable_offline_translator]
-        if not usable:
-            raise OllamaConnectionError(
-                "No local offline models found in Ollama. Run: ollama pull translategemma:4b"
-            )
-        # Priority: fast TranslateGemma 4B default on Desktop (CPU & GPU friendly),
-        # then other TranslateGemma variants (e.g. 12B/27B), then specialized translators,
-        # then uncensored Qwen4, then other local models.
-        def rank(m: ModelInfo) -> tuple[int, int, int]:
-            low = m.name.lower()
-            if "vulgar" in low:
-                return (9, 0, m.size_bytes)
-            if "translategemma:4b" in low:
-                return (0, 0, m.size_bytes)
-            if "translategemma" in low:
-                return (1, 0, m.size_bytes)
-            if m.is_translation_specialized:
-                return (2, 0, m.size_bytes)
-            if "qwen4" in low and ("abliterated" in low or "uncensored" in low):
-                return (3, 0, m.size_bytes)
-            return (4, 0, m.size_bytes)
-
-        usable.sort(key=rank)
-        return usable[0].name
+        return select_default(
+            usable,
+            "No local offline models found in Ollama. Run: ollama pull translategemma:4b",
+        )
 
     def assert_offline_model(self, model_name: str) -> ModelInfo | None:
         """Verify the chosen model is strictly local and never cloud-routed."""

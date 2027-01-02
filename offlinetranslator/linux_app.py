@@ -23,7 +23,8 @@ from .config import LANGUAGES, PROJECT_INFO, RECOMMENDED_OFFLINE_MODELS, TONES, 
 from .documents import SUPPORTED_EXTENSIONS, translate_document
 from .engine import TranslationEngine, TranslationRequest
 from .lang_detect import detect_language
-from .ollama_client import OllamaClient, OllamaConnectionError
+from .ollama_client import OllamaConnectionError
+from .config import create_engine_client
 from .storage import LocalStorage
 from .tts import OfflineTtsManager
 
@@ -102,7 +103,7 @@ class OfflineTranslatorWindow(Gtk.ApplicationWindow):
         self.set_default_size(1180, 760)
         self._ui_lang = _detect_gtk_ui_lang()
 
-        self.ollama = OllamaClient()
+        self.ollama = create_engine_client()
         self.storage = LocalStorage()
         self.engine = TranslationEngine(ollama=self.ollama, storage=self.storage)
         self.tts = OfflineTtsManager()

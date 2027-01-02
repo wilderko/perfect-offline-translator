@@ -133,6 +133,20 @@
       ollama_host_saved: "⚙️ Nastavenia Ollama uložené",
       ollama_remote_saved: "🔌 Pripojené na vlastnú inštanciu Ollama",
       ollama_host_error: "Nepodarilo sa uložiť nastavenia Ollama",
+      backend_title: "🔀 Backend prekladu (inference)",
+      backend_sub: "Preklad beží cez lokálnu Ollamu (100 % offline) alebo cez kompatibilné OpenAI API (lokálny llama-server / vLLM / LM Studio alebo vlastný vzdialený server). OpenAI API modely nedokáže stiahnuť — odporučí len lokálny model na stiahnutie cez Ollamu.",
+      backend_ollama: "Ollama (lokálne / self-hosted)",
+      backend_openai: "OpenAI-kompatibilné API",
+      openai_base_title: "🌐 OpenAI-kompatibilné API",
+      openai_base_sub: "Adresa API (lokálny llama-server / vLLM / LM Studio alebo explicitne zadaný OpenAI / OpenRouter / Groq endpoint). Predvolene lokálny 127.0.0.1:8080/v1.",
+      openai_base_label: "API základná adresa (base URL)",
+      openai_model_label: "Model",
+      openai_model_placeholder: "nechajte prázdne pre automatický výber",
+      openai_apikey_hint: "Nechajte prázdne pre zachovanie aktuálneho kľúča. Uložený kľúč sa do prehliadača nikdy neodosiela.",
+      openai_save: "Uložiť backend",
+      openai_saved: "⚙️ Backend uložený",
+      openai_save_error: "Nepodarilo sa uložiť backend",
+      openai_pull_unavailable: "OpenAI-kompatibilné API modely nedokáže stiahnuť. Prejdite na Ollamu v Nastaveniach a stiahnite model tam.",
       backend_unreachable_msg: "Lokálny server Perfect Offline Translator nie je dostupný (možno bol proces ukončený). Spustite aplikáciu znova (napr. perfect-offline-translator).",
       glossary_empty: "Zatiaľ žiadne pojmy v glosári. Pridajte prvý pojem vyššie.",
       history_empty: "Žiadne záznamy v histórii.",
@@ -301,6 +315,20 @@
       ollama_host_saved: "⚙️ Ollama settings saved",
       ollama_remote_saved: "🔌 Connected to self-hosted Ollama",
       ollama_host_error: "Failed to save Ollama settings",
+      backend_title: "🔀 Translation backend (inference)",
+      backend_sub: "Translation runs through local Ollama (100% offline) or an OpenAI-compatible API (local llama-server / vLLM / LM Studio or your own remote server). OpenAI-compatible APIs cannot pull models — they only recommend a local model to pull via Ollama.",
+      backend_ollama: "Ollama (local / self-hosted)",
+      backend_openai: "OpenAI-compatible API",
+      openai_base_title: "🌐 OpenAI-compatible API",
+      openai_base_sub: "API endpoint (local llama-server / vLLM / LM Studio, or explicitly entered OpenAI / OpenRouter / Groq URL). Defaults to local loopback 127.0.0.1:8080/v1.",
+      openai_base_label: "API base URL",
+      openai_model_label: "Model",
+      openai_model_placeholder: "leave blank to auto-pick",
+      openai_apikey_hint: "Leave blank to keep the current key. A saved key is never sent back to the browser.",
+      openai_save: "Save backend",
+      openai_saved: "⚙️ Backend saved",
+      openai_save_error: "Failed to save backend",
+      openai_pull_unavailable: "An OpenAI-compatible API cannot pull models. Switch to Ollama in Settings and pull the model there.",
       backend_unreachable_msg: "Local Perfect Offline Translator server is unreachable (it may have been closed). Please restart the app (e.g. perfect-offline-translator).",
       glossary_empty: "No glossary terms yet. Add your first term above.",
       history_empty: "No history entries yet.",
@@ -352,6 +380,7 @@
     theme: normalizeTheme(savedThemeV14 || localStorage.getItem("ll_theme") || "carbon"),
     needsThemeOnboarding: !savedThemeV14,
     networkLockdown: false,
+    backend: "ollama",
     doubleCopyHotkey: false,
     updateCheck: false,
     vulgarMode: false,
@@ -799,6 +828,8 @@
         startDesktopLifecycleHeartbeat();
       }
       state.networkLockdown = !!data.network_lockdown;
+      state.backend = data.backend || "ollama";
+      applyBackendUI(state.backend);
       state.doubleCopyHotkey = !!data.double_copy_hotkey;
       state.updateCheck = !!data.update_check;
       state.vulgarMode = !!data.vulgar_mode;
@@ -814,15 +845,29 @@
       const badge = $("offline-status-badge");
       if (data.ollama && data.ollama.online) {
         badge.classList.remove("offline-error");
-        $("offline-badge-text").textContent = state.networkLockdown
-          ? t("network_lock_active")
-          : `100% Offline • Ollama ${data.ollama.version}`;
+        const isOpenAi = (data.backend || data.ollama.backend) === "openai";
+        const hostStr = String(data.ollama.host || "");
+        const isLocalHost = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|$)/i.test(hostStr);
+        if (state.networkLockdown) {
+          $("offline-badge-text").textContent = t("network_lock_active");
+        } else if (isOpenAi) {
+          $("offline-badge-text").textContent = isLocalHost
+            ? "100% Offline • OpenAI API (Local)"
+            : `OpenAI API • ${hostStr.replace(/^https?:\/\//i, "").split("/")[0]}`;
+        } else {
+          $("offline-badge-text").textContent = `100% Offline • Ollama ${data.ollama.version}`;
+        }
         showBanner("");
       } else {
         badge.classList.add("offline-error");
-        $("offline-badge-text").textContent = "Ollama offline";
+        const isOpenAi = (data.backend || (data.ollama && data.ollama.backend)) === "openai";
+        $("offline-badge-text").textContent = isOpenAi ? "OpenAI API offline" : "Ollama offline";
         const host = (data.ollama && data.ollama.host) || "127.0.0.1:11434";
-        showBanner(t("ollama_offline_msg").replace("127.0.0.1:11434", host));
+        showBanner(
+          isOpenAi
+            ? ((data.ollama && data.ollama.error) || `OpenAI-compatible endpoint unreachable (${host})`)
+            : t("ollama_offline_msg").replace("127.0.0.1:11434", host)
+        );
       }
 
       $("glossary-count-badge").textContent = (data.stats && data.stats.glossary_entries) || 0;
@@ -1934,11 +1979,20 @@
 
       const actDiv = document.createElement("div");
       const btn = document.createElement("button");
+      // An OpenAI-compatible endpoint cannot pull weights — it only recommends a model to
+      // pull into local Ollama. Gate the button so users aren't offered a no-op pull.
+      const openaiBackend = state.backend === "openai";
       btn.className = `btn ${isInstalled ? "btn-secondary" : "btn-primary"} btn-xs pull-btn`;
       btn.disabled = isInstalled;
       btn.textContent = isInstalled ? t("installed") : t("download_model");
       if (!isInstalled) {
-        btn.addEventListener("click", () => pullRecommendedModel(rm.name));
+        btn.addEventListener("click", () => {
+          if (openaiBackend) {
+            showToast(t("openai_pull_unavailable"), true);
+            return;
+          }
+          pullRecommendedModel(rm.name);
+        });
       }
       actDiv.appendChild(btn);
       card.append(topDiv, noteDiv, actDiv);
@@ -2153,8 +2207,86 @@
             ? t("ollama_apikey_saved")
             : t("ollama_apikey_hint");
         }
+        // Sync persisted server backend + OpenAI fields without mutating before Save.
+        state.backend = d.backend || "ollama";
+        const baseInput = $("openai-base-input");
+        const modelInput = $("openai-model-input");
+        const openaiKeyInput = $("openai-apikey-input");
+        const openaiKeyHint = $("openai-apikey-hint");
+        if (baseInput) baseInput.value = d.openai_base_url || "";
+        if (modelInput) modelInput.value = d.openai_model || "";
+        if (openaiKeyInput) openaiKeyInput.value = "";
+        openaiKeyDirty = false;
+        if (openaiKeyHint) {
+          openaiKeyHint.textContent = d.openai_has_api_key
+            ? t("ollama_apikey_saved")
+            : t("openai_apikey_hint");
+        }
+        applyBackendUI(state.backend);
       })
       .catch(() => {});
+  }
+
+  // ---- Backend selection: Ollama vs OpenAI-compatible API ----
+  let openaiKeyDirty = false;
+  function applyBackendUI(selectedBackend) {
+    const mode = selectedBackend || state.backend || "ollama";
+    const isOllama = mode !== "openai";
+    const openaiCard = $("openai-card");
+    const ollamaCard = $("ollama-card");
+    if (openaiCard) openaiCard.style.display = isOllama ? "none" : "";
+    if (ollamaCard) ollamaCard.style.display = isOllama ? "" : "none";
+    const ollamaRadio = $("backend-ollama");
+    const openaiRadio = $("backend-openai");
+    if (ollamaRadio) ollamaRadio.checked = isOllama;
+    if (openaiRadio) openaiRadio.checked = !isOllama;
+  }
+
+  if ($("backend-ollama")) {
+    $("backend-ollama").addEventListener("change", () => {
+      applyBackendUI("ollama");
+    });
+  }
+  if ($("backend-openai")) {
+    $("backend-openai").addEventListener("change", () => {
+      applyBackendUI("openai");
+    });
+  }
+  if ($("openai-apikey-input")) {
+    $("openai-apikey-input").addEventListener("input", () => {
+      openaiKeyDirty = true;
+    });
+  }
+  if ($("save-openai-btn")) {
+    $("save-openai-btn").addEventListener("click", async () => {
+      const base = ($("openai-base-input").value || "").trim().replace(/\/+$/, "");
+      const model = ($("openai-model-input").value || "").trim();
+      const body = {
+        backend: "openai",
+        openai_base_url: base,
+        openai_model: model,
+      };
+      // Only send the key when edited (blank when untouched = preserve current key).
+      if (openaiKeyDirty) body.openai_api_key = ($("openai-apikey-input").value || "").trim();
+      try {
+        const r = await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (r.ok) {
+          state.backend = "openai";
+          showToast(t("openai_saved"));
+          refreshOllamaHostFields();
+          bootstrap();
+        } else {
+          showToast(d.error || t("openai_save_error"), true);
+        }
+      } catch (_) {
+        showToast(t("openai_save_error"), true);
+      }
+    });
   }
 
   if ($("ollama-apikey-input")) {
@@ -2167,7 +2299,7 @@
     $("save-ollama-host-btn").addEventListener("click", async () => {
       const host = ($("ollama-host-input").value || "").trim().replace(/\/+$/, "");
       const allowRemote = !!$("allow-remote-ollama-cb").checked;
-      const body = { ollama_host: host, allow_remote_ollama: allowRemote };
+      const body = { backend: "ollama", ollama_host: host, allow_remote_ollama: allowRemote };
       // Only send api_key when edited (blank when untouched = preserve current key).
       if (ollamaKeyDirty) body.api_key = ($("ollama-apikey-input").value || "").trim();
       try {
@@ -2178,6 +2310,7 @@
         });
         const d = await r.json().catch(() => ({}));
         if (r.ok) {
+          state.backend = "ollama";
           const msg = allowRemote && d.ollama_remote ? t("ollama_remote_saved") : t("ollama_host_saved");
           showToast(msg);
           refreshOllamaHostFields();

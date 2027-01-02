@@ -104,17 +104,45 @@ ALLOW_NON_LOOPBACK = (
     or "0"
 ) == "1"
 
-# Persisted self-hosted Ollama setting. A user can point the app at an existing
-# self-hosted Ollama instance (LAN / remote) via the UI; the choice is stored in
-# a small JSON file (0600 on POSIX) next to the DB, overriding env defaults on launch.
+# Persisted self-hosted Ollama / OpenAI-compatible backend setting.
+# Stored in a small JSON file (0600 on POSIX) next to the DB, overriding env defaults on launch.
 OLLAMA_CONFIG_FILE = DATA_DIR / ".ollama_config"
+
+# OpenAI-compatible backend defaults. Default base URL stays strictly local loopback
+# (e.g. local llama.cpp llama-server / LM Studio / vLLM) so enabling the backend never
+# leaks text to external clouds unless the user explicitly enters a remote URL.
+DEFAULT_OPENAI_BASE_URL = (
+    os.environ.get("OFFLINETRANSLATOR_OPENAI_BASE_URL")
+    or os.environ.get("LINGUALOCAL_OPENAI_BASE_URL")
+    or "http://127.0.0.1:8080/v1"
+)
+DEFAULT_OPENAI_API_KEY = (
+    os.environ.get("OFFLINETRANSLATOR_OPENAI_API_KEY")
+    or os.environ.get("LINGUALOCAL_OPENAI_API_KEY")
+    or ""
+)
+DEFAULT_OPENAI_MODEL = (
+    os.environ.get("OFFLINETRANSLATOR_OPENAI_MODEL")
+    or os.environ.get("LINGUALOCAL_OPENAI_MODEL")
+    or ""
+)
+DEFAULT_BACKEND = (
+    os.environ.get("OFFLINETRANSLATOR_BACKEND")
+    or os.environ.get("LINGUALOCAL_BACKEND")
+    or "ollama"
+).strip().lower()
+if DEFAULT_BACKEND not in ("ollama", "openai"):
+    DEFAULT_BACKEND = "ollama"
 
 
 def load_ollama_config(data_dir: Path | str | None = None) -> dict[str, Any]:
-    """Return the effective Ollama config {host, allow_remote, api_key}.
+    """Return the effective engine config.
 
-    Priority: persisted .ollama_config > env vars > defaults. Missing/corrupt
-    file falls back silently to the env/default loopback config.
+    Keys: {backend, host, allow_remote, api_key, openai_base_url, openai_api_key,
+    openai_model}. `backend` selects "ollama" (default) or "openai". Priority for every
+    field: persisted .ollama_config > env vars > defaults. Missing/corrupt file falls
+    back silently to the env/default config, so the Ollama path is unchanged when no
+    backend key is present.
     """
     host = DEFAULT_OLLAMA_HOST
     allow = ALLOW_NON_LOOPBACK
@@ -123,31 +151,56 @@ def load_ollama_config(data_dir: Path | str | None = None) -> dict[str, Any]:
         or os.environ.get("LINGUALOCAL_OLLAMA_API_KEY")
         or ""
     )
+    backend = DEFAULT_BACKEND
+    openai_base_url = DEFAULT_OPENAI_BASE_URL
+    openai_api_key = DEFAULT_OPENAI_API_KEY
+    openai_model = DEFAULT_OPENAI_MODEL
     cfg_file = (Path(data_dir) if data_dir else DATA_DIR) / ".ollama_config"
     try:
         raw = json.loads(cfg_file.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
+            if raw.get("backend") in ("ollama", "openai"):
+                backend = raw["backend"]
             if raw.get("host"):
                 host = str(raw["host"]).strip().rstrip("/")
             if "allow_remote" in raw:
                 allow = bool(raw["allow_remote"])
             if "api_key" in raw:
                 api_key = str(raw.get("api_key") or "")
+            if raw.get("openai_base_url"):
+                openai_base_url = str(raw["openai_base_url"]).strip().rstrip("/")
+            if "openai_api_key" in raw:
+                openai_api_key = str(raw.get("openai_api_key") or "")
+            if raw.get("openai_model"):
+                openai_model = str(raw["openai_model"]).strip()
     except (OSError, ValueError):
         pass
-    return {"host": host, "allow_remote": allow, "api_key": api_key}
+    return {
+        "backend": backend,
+        "host": host,
+        "allow_remote": allow,
+        "api_key": api_key,
+        "openai_base_url": openai_base_url,
+        "openai_api_key": openai_api_key,
+        "openai_model": openai_model,
+    }
 
 
 def save_ollama_config(
     host: str | None = None,
     allow_remote: bool | None = None,
     api_key: str | None = None,
+    backend: str | None = None,
+    openai_base_url: str | None = None,
+    openai_api_key: str | None = None,
+    openai_model: str | None = None,
     data_dir: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Persist the Ollama host + remote toggle + api_key, preserving unset fields.
+    """Persist engine config, preserving any unset field.
 
-    Returns the effective config. `api_key=None` leaves the stored key untouched;
-    `api_key=""` clears it. Restricts file permissions to 0600 on POSIX.
+    `api_key=None`/`openai_api_key=None`/`openai_model=None` leave the stored value
+    untouched; an explicit `""` clears it. `backend` accepts "ollama" or "openai". Returns
+    the effective config. Restricts file permissions to 0600 on POSIX.
     """
     current = load_ollama_config(data_dir)
     if host is not None:
@@ -157,17 +210,73 @@ def save_ollama_config(
         eff_host = current["host"]
     allow = bool(allow_remote) if allow_remote is not None else current["allow_remote"]
     key = "" if api_key == "" else (str(api_key) if api_key is not None else current["api_key"])
+    eff_backend = backend.strip().lower() if backend is not None else current["backend"]
+    if eff_backend not in ("ollama", "openai"):
+        eff_backend = current["backend"]
+    if openai_base_url is not None:
+        eff_openai_base = openai_base_url.strip().rstrip("/") or DEFAULT_OPENAI_BASE_URL
+    else:
+        eff_openai_base = current["openai_base_url"] or DEFAULT_OPENAI_BASE_URL
+    openai_key = (
+        "" if openai_api_key == "" else (str(openai_api_key) if openai_api_key is not None else current["openai_api_key"])
+    )
+    eff_openai_model = (
+        openai_model.strip() if openai_model is not None else current["openai_model"]
+    )
     cfg_file = (Path(data_dir) if data_dir else DATA_DIR) / ".ollama_config"
     cfg_file.parent.mkdir(parents=True, exist_ok=True)
-    payload: dict[str, Any] = {"host": eff_host, "allow_remote": allow}
+    payload: dict[str, Any] = {
+        "backend": eff_backend,
+        "host": eff_host,
+        "allow_remote": allow,
+        "openai_base_url": eff_openai_base,
+    }
     if key:
         payload["api_key"] = key
+    if openai_key:
+        payload["openai_api_key"] = openai_key
+    if eff_openai_model:
+        payload["openai_model"] = eff_openai_model
     cfg_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     try:
         os.chmod(cfg_file, 0o600)
     except OSError:
         pass
-    return {"host": eff_host, "allow_remote": allow, "api_key": key}
+    return {
+        "backend": eff_backend,
+        "host": eff_host,
+        "allow_remote": allow,
+        "api_key": key,
+        "openai_base_url": eff_openai_base,
+        "openai_api_key": openai_key,
+        "openai_model": eff_openai_model,
+    }
+
+
+def create_engine_client(data_dir: Path | str | None = None):
+    """Build the inference client selected by the persisted backend setting.
+
+    Returns an :class:`OllamaClient` (default) or an :class:`OpenAIClient`. The engine
+    and server consume either behind the same interface, so switching is a live swap.
+    """
+    cfg = load_ollama_config(data_dir)
+    if cfg["backend"] == "openai":
+        from .openai_client import OpenAIClient
+
+        return OpenAIClient(
+            base_url=cfg["openai_base_url"],
+            api_key=cfg["openai_api_key"],
+            model=cfg["openai_model"],
+            data_dir=data_dir,
+        )
+    from .ollama_client import OllamaClient
+
+    return OllamaClient(
+        base_url=cfg["host"],
+        allow_non_loopback=cfg["allow_remote"],
+        api_key=cfg["api_key"],
+        data_dir=data_dir,
+    )
 
 PROJECT_INFO: dict[str, str] = {
     "website": "https://offlinetranslator.app",
