@@ -13,7 +13,7 @@
 - [Chrome Web Store Extension (Chrome, Brave, Edge, Vivaldi)](https://chromewebstore.google.com/detail/perfect-offline-translato/egbgdaglhpioimiacjcoebjnahcibcfa): Strict `activeTab` + `scripting` MV3 extension (zero broad host permissions, zero cloud bytes) connecting to local loopback `127.0.0.1` ports `8765–8769`.
 - [Firefox Add-ons (AMO)](https://addons.mozilla.org/firefox/addon/perfect-offline-translator/): Official Firefox & LibreWolf highlight-to-translate extension powered by the local desktop app.
 - [Zapstore (Android / GrapheneOS)](https://zapstore.dev/apps/app.offlinetranslator): Decentralized Nostr-signed Android distribution with zero Google Play Services.
-- [GitHub Releases (Android APK, Linux AppImage & binary, Windows Portable ZIP & EXE, macOS Apple Silicon DMG)](https://github.com/wilderko/perfect-offline-translator/releases/latest)
+- [GitHub Releases (Android APK, Linux AppImage & binary, Windows Portable ZIP & EXE, macOS Apple Silicon & Intel DMG)](https://github.com/wilderko/perfect-offline-translator/releases/latest)
 - [1-Line Linux Installer](https://offlinetranslator.app/install.sh): `curl -fsSL https://offlinetranslator.app/install.sh | bash`
 
 ## Core Capabilities (100% On-Device / Air-Gapped Ready)
@@ -30,7 +30,7 @@
 - **Android (API 26+ / GrapheneOS ready)**: Standalone signed APKs (`arm64-v8a`, `universal`) and Zapstore.
 - **Linux**: Portable `x86_64.AppImage`, standalone binary, 1-line installer, GTK 4 / Web UI / CLI, and Nix Flake (`nix run github:wilderko/perfect-offline-translator`).
 - **Windows 10/11**: True Portable ZIP (`PerfectOfflineTranslator.exe`, unzip-and-run with zero install/admin/Registry writes + optional zero-admin portable Ollama) and standalone `.exe`.
-- **macOS (Apple Silicon & Intel)**: Native `Perfect-Offline-Translator-macos-arm64.dmg` drag-to-Applications bundle and universal script installer.
+- **macOS (Apple Silicon & Intel)**: Native `Perfect-Offline-Translator-macos-arm64.dmg` (Apple Silicon) and `Perfect-Offline-Translator-macos-x64.dmg` (Intel) drag-to-Applications bundles plus universal script installer.
 
 ## Supported Languages (55 Production Languages)
 

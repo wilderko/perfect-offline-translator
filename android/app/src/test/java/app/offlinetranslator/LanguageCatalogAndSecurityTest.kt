@@ -836,4 +836,151 @@ class LanguageCatalogAndSecurityTest {
         assertEquals(LanguageCatalog.vulgarLoraSpec.id, LanguageCatalog.findModelSpecById(LanguageCatalog.vulgarLoraSpec.id)?.id)
         assertEquals(LanguageCatalog.vulgarModelSpec.id, LanguageCatalog.findModelSpecById(LanguageCatalog.vulgarModelSpec.id)?.id)
     }
+
+    @Test
+    fun localSherpaTtsImportSupportsPiperJsonMatchaKokoroZipAndBlocksZipSlip() {
+        val tts = app.offlinetranslator.engine.OfflineTtsEngine
+        val root = java.nio.file.Files.createTempDirectory("pot_local_tts_test").toFile()
+        try {
+            val voicesRoot = java.io.File(root, "tts_voices").apply { mkdirs() }
+
+            // 1) Piper VITS (.onnx + .onnx.json without tokens.txt) -> auto-generates tokens.txt & detects sk
+            val piperStage = java.io.File(root, "stage_piper").apply { mkdirs() }
+            java.io.File(piperStage, "sk_SK-custom-medium.onnx").writeBytes(byteArrayOf(1, 2, 3, 4))
+            java.io.File(piperStage, "sk_SK-custom-medium.onnx.json").writeText(
+                """
+                {
+                  "audio": {"sample_rate": 22050},
+                  "espeak": {"voice": "sk"},
+                  "language": {"code": "sk_SK", "family": "sk"},
+                  "phoneme_id_map": {
+                    "_": [0],
+                    "^": [1],
+                    "$": [2],
+                    "a": [14],
+                    "č": [42]
+                  }
+                }
+                """.trimIndent(),
+                Charsets.UTF_8,
+            )
+            val piperPack = tts.finalizeLocalVoiceImport(
+                voicesRoot = voicesRoot,
+                stagingDir = piperStage,
+                suggestedName = "sk_SK-custom-medium",
+                customTitle = "My Custom Slovak Piper",
+                preferredLangCode = "auto",
+            )
+            assertTrue(piperPack.isLocal)
+            assertEquals(app.offlinetranslator.engine.TtsVoiceType.VITS, piperPack.type)
+            assertEquals(listOf("sk"), piperPack.languages)
+            assertEquals("Local • Piper VITS", piperPack.engineBadge)
+            assertEquals("", piperPack.downloadUrl)
+            val installedPiperDir = java.io.File(voicesRoot, piperPack.id)
+            assertTrue(java.io.File(installedPiperDir, ".ready").isFile)
+            assertTrue(java.io.File(installedPiperDir, "tokens.txt").isFile)
+            val tokensText = java.io.File(installedPiperDir, "tokens.txt").readText(Charsets.UTF_8)
+            assertTrue(tokensText.contains("_ 0\n"))
+            assertTrue(tokensText.contains("a 14\n"))
+            assertTrue(tokensText.contains("č 42\n"))
+            val roundTrip = tts.readLocalVoiceMeta(installedPiperDir)
+            assertEquals(piperPack.id, roundTrip?.id)
+            assertEquals("My Custom Slovak Piper", roundTrip?.title)
+            assertEquals(listOf("sk"), roundTrip?.languages)
+
+            // 2) Matcha TTS (acoustic .onnx + vocos vocoder .onnx + tokens.txt)
+            val matchaStage = java.io.File(root, "stage_matcha").apply { mkdirs() }
+            java.io.File(matchaStage, "model-steps-3.onnx").writeBytes(byteArrayOf(5, 6, 7, 8))
+            java.io.File(matchaStage, "vocos-22khz-univ.onnx").writeBytes(byteArrayOf(9, 10, 11, 12))
+            java.io.File(matchaStage, "tokens.txt").writeText("_ 0\na 1\n", Charsets.UTF_8)
+            val matchaPack = tts.finalizeLocalVoiceImport(
+                voicesRoot = voicesRoot,
+                stagingDir = matchaStage,
+                suggestedName = "matcha-icefall-en_US-ljspeech",
+                customTitle = null,
+                preferredLangCode = "auto",
+            )
+            assertTrue(matchaPack.isLocal)
+            assertEquals(app.offlinetranslator.engine.TtsVoiceType.MATCHA, matchaPack.type)
+            assertEquals(listOf("en"), matchaPack.languages)
+            assertEquals("Local • Matcha", matchaPack.engineBadge)
+
+            // Matcha without vocoder must fail with clear actionable error
+            val badMatchaStage = java.io.File(root, "stage_bad_matcha").apply { mkdirs() }
+            java.io.File(badMatchaStage, "matcha-en-only.onnx").writeBytes(byteArrayOf(1, 2))
+            java.io.File(badMatchaStage, "tokens.txt").writeText("_ 0\n", Charsets.UTF_8)
+            try {
+                tts.inspectAndPrepareVoiceDir(badMatchaStage)
+                fail("Expected Matcha without vocoder to fail")
+            } catch (e: IllegalStateException) {
+                assertTrue(e.message.orEmpty().contains("vocoder", ignoreCase = true))
+            }
+
+            // 3) Kokoro (.onnx + voices.bin + tokens.txt) inside a nested .zip archive
+            val kokoroZip = java.io.File(root, "kokoro-custom.zip")
+            java.util.zip.ZipOutputStream(kokoroZip.outputStream()).use { zos ->
+                fun put(name: String, bytes: ByteArray) {
+                    zos.putNextEntry(java.util.zip.ZipEntry(name))
+                    zos.write(bytes)
+                    zos.closeEntry()
+                }
+                put("kokoro-v1/model.int8.onnx", byteArrayOf(1, 2, 3))
+                put("kokoro-v1/voices.bin", byteArrayOf(4, 5, 6))
+                put("kokoro-v1/tokens.txt", "_ 0\nh 1\n".toByteArray(Charsets.UTF_8))
+            }
+            val kokoroStage = java.io.File(root, "stage_kokoro").apply { mkdirs() }
+            tts.extractArchiveSafely(kokoroZip, kokoroZip.name, kokoroStage)
+            val kokoroPack = tts.finalizeLocalVoiceImport(
+                voicesRoot = voicesRoot,
+                stagingDir = kokoroStage,
+                suggestedName = kokoroZip.name,
+                customTitle = "Custom Kokoro",
+                preferredLangCode = "*",
+            )
+            assertEquals(app.offlinetranslator.engine.TtsVoiceType.KOKORO_MULTI, kokoroPack.type)
+            assertEquals("Local • Kokoro", kokoroPack.engineBadge)
+            assertEquals(listOf("*"), kokoroPack.languages)
+
+            // 4) Zip-Slip protection blocks '../' traversal inside archives
+            val evilZip = java.io.File(root, "evil.zip")
+            java.util.zip.ZipOutputStream(evilZip.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("../escape.onnx"))
+                zos.write(byteArrayOf(1, 2, 3))
+                zos.closeEntry()
+            }
+            val evilStage = java.io.File(root, "stage_evil").apply { mkdirs() }
+            try {
+                tts.extractArchiveSafely(evilZip, evilZip.name, evilStage)
+                fail("Expected Zip-Slip archive to be rejected")
+            } catch (_: IllegalStateException) {
+                // expected
+            }
+
+            // 5) Catalog resolution & Switch preference work seamlessly with local voices
+            val localPacks = listOf(piperPack, matchaPack, kokoroPack)
+            val installedIds = setOf("piper-sk", piperPack.id, matchaPack.id, kokoroPack.id)
+            // Explicit Switch to local Slovak Piper overrides catalog piper-sk
+            assertEquals(
+                piperPack.id,
+                TtsVoiceCatalog.pickInstalledForLanguage("sk", installedIds, mapOf("sk" to piperPack.id), localPacks)?.id,
+            )
+            // Explicit Switch back to catalog piper-sk works too
+            assertEquals(
+                "piper-sk",
+                TtsVoiceCatalog.pickInstalledForLanguage("sk", installedIds, mapOf("sk" to "piper-sk"), localPacks)?.id,
+            )
+            // Matcha local voice auto-resolves for English when no catalog EN voice is installed
+            assertEquals(
+                matchaPack.id,
+                TtsVoiceCatalog.pickInstalledForLanguage("en", installedIds, emptyMap(), localPacks)?.id,
+            )
+            // Wildcard ("*") local Kokoro voice serves languages without a dedicated installed voice (e.g. German)
+            assertEquals(
+                kokoroPack.id,
+                TtsVoiceCatalog.pickInstalledForLanguage("de", installedIds, emptyMap(), localPacks)?.id,
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

@@ -6,11 +6,13 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
 
+from offlinetranslator import __version__ as APP_VERSION
 from offlinetranslator import desktop_launcher
 from scripts import build_desktop_packages
 
@@ -57,8 +59,48 @@ class MacOSPackagingTests(unittest.TestCase):
         self.assertEqual(plist["CFBundleExecutable"], "PerfectOfflineTranslator")
         self.assertEqual(plist["CFBundleIconFile"], "AppIcon")
         self.assertEqual(plist["CFBundleIdentifier"], "app.offlinetranslator.desktop")
+        self.assertEqual(
+            plist["CFBundleShortVersionString"],
+            APP_VERSION,
+            "Info.plist CFBundleShortVersionString must stay synced with offlinetranslator.__version__",
+        )
+        self.assertEqual(
+            plist["CFBundleVersion"],
+            build_desktop_packages.get_build_number(),
+            "Info.plist CFBundleVersion must stay synced with android versionCode",
+        )
         self.assertTrue(ICNS_ASSET.is_file())
         self.assertTrue(ICNS_ASSET.read_bytes().startswith(b"icns"))
+
+    def test_patch_info_plist_syncs_pyinstaller_bundle_version(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            dummy = Path(td) / "Info.plist"
+            dummy.write_bytes(
+                plistlib.dumps(
+                    {
+                        "CFBundleExecutable": "Perfect Offline Translator",
+                        "CFBundleIdentifier": "app.offlinetranslator.desktop",
+                        "CFBundleShortVersionString": "0.0.0",
+                    },
+                    fmt=plistlib.FMT_XML,
+                )
+            )
+            patched = build_desktop_packages.patch_info_plist(dummy)
+            self.assertEqual(patched["CFBundleShortVersionString"], APP_VERSION)
+            self.assertEqual(patched["CFBundleVersion"], build_desktop_packages.get_build_number())
+            self.assertEqual(patched["LSMinimumSystemVersion"], "12.0")
+            self.assertTrue(patched["NSHighResolutionCapable"])
+
+    def test_release_workflow_builds_macos_arm64_and_intel_x64_and_patches_plist(self) -> None:
+        wf = (ROOT / ".github" / "workflows" / "release-desktop.yml").read_text(encoding="utf-8")
+        self.assertIn("macos-latest", wf)
+        self.assertIn("perfect-offline-translator-macos-arm64", wf)
+        self.assertIn("macos-15-intel", wf)
+        self.assertIn("perfect-offline-translator-macos-x64", wf)
+        self.assertIn("Perfect-Offline-Translator-macos-${{ matrix.macos_arch }}.dmg", wf)
+        self.assertIn("perfect-offline-translator-macos-${{ matrix.macos_arch }}-app.zip", wf)
+        self.assertIn("--patch-plist", wf)
+        self.assertLess(wf.index("--patch-plist"), wf.index("codesign --force --deep --sign -"))
 
     def test_macos_zip_archive_contains_bundle_icon_and_exec_bits(self) -> None:
         archive = build_desktop_packages.build_macos()
@@ -69,9 +111,14 @@ class MacOSPackagingTests(unittest.TestCase):
             launcher_entry = f"{prefix}/Perfect Offline Translator.app/Contents/MacOS/PerfectOfflineTranslator"
             installer_entry = f"{prefix}/macos/install-macos.sh"
             icns_entry = f"{prefix}/Perfect Offline Translator.app/Contents/Resources/AppIcon.icns"
+            plist_entry = f"{prefix}/Perfect Offline Translator.app/Contents/Info.plist"
             self.assertIn(launcher_entry, names)
             self.assertIn(installer_entry, names)
             self.assertIn(icns_entry, names)
+            self.assertIn(plist_entry, names)
+            packaged_plist = plistlib.loads(zf.read(plist_entry))
+            self.assertEqual(packaged_plist["CFBundleShortVersionString"], APP_VERSION)
+            self.assertEqual(packaged_plist["CFBundleVersion"], build_desktop_packages.get_build_number())
             # Check Unix executable mode (0o755)
             self.assertEqual((zf.getinfo(launcher_entry).external_attr >> 16) & 0o777, 0o755)
             self.assertEqual((zf.getinfo(installer_entry).external_attr >> 16) & 0o777, 0o755)

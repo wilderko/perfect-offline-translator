@@ -113,6 +113,7 @@
   "macos_li2": "Runs TranslateGemma 12B / 4B natively on Apple Silicon GPU via Ollama",
   "macos_li3": "Full document translation (.odt, .docx, .pdf, .srt), glossary & history",
   "dl_macos_bin": "Download macOS (Apple Silicon)",
+  "dl_macos_intel": "Download macOS (Intel x64)",
   "dl_macos": "App Bundle (.zip)",
   "win_tag": "Portable ZIP • Zero Install",
   "win_li1": "True Portable ZIP: unzip & double-click PerfectOfflineTranslator.exe (zero Python, zero installer, zero admin rights, USB-ready)",

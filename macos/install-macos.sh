@@ -92,6 +92,19 @@ fi
 rm -rf "$APP_DEST"
 mkdir -p "$APP_DEST/Contents/MacOS" "$APP_DEST/Contents/Resources/app"
 cp "$SCRIPT_DIR/Perfect Offline Translator.app/Contents/Info.plist" "$APP_DEST/Contents/Info.plist"
+"$PYTHON_BIN" - "$PROJECT_DIR" "$APP_DEST/Contents/Info.plist" <<'PYEOF' || true
+import plistlib, re, sys
+from pathlib import Path
+proj, plist_path = Path(sys.argv[1]), Path(sys.argv[2])
+init_py = proj / "offlinetranslator" / "__init__.py"
+if init_py.is_file() and plist_path.is_file():
+    m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', init_py.read_text(encoding="utf-8"), re.MULTILINE)
+    if m:
+        with plist_path.open("rb") as fh:
+            data = plistlib.load(fh)
+        data["CFBundleShortVersionString"] = m.group(1)
+        plist_path.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML, sort_keys=True))
+PYEOF
 cp "$SCRIPT_DIR/Perfect Offline Translator.app/Contents/MacOS/PerfectOfflineTranslator" "$APP_DEST/Contents/Resources/launch.sh"
 chmod +x "$APP_DEST/Contents/Resources/launch.sh"
 

@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import plistlib
+import re
 import stat
 import sys
 import tarfile
@@ -65,11 +68,51 @@ def build_linux() -> Path:
     return archive
 
 
-def _add_zip_file(zf: zipfile.ZipFile, src: Path, arcname: str, executable: bool = False) -> None:
+def get_build_number() -> str:
+    """Read Android versionCode as the shared monotonic build number (fallback: '1')."""
+    gradle = ROOT / "android" / "app" / "build.gradle.kts"
+    if gradle.is_file():
+        m = re.search(r"^\s*versionCode\s*=\s*(\d+)\s*$", gradle.read_text(encoding="utf-8"), re.MULTILINE)
+        if m:
+            return m.group(1)
+    return "1"
+
+
+def render_info_plist_bytes(
+    src_plist: Path,
+    version: str = VERSION,
+    build_number: str | None = None,
+) -> bytes:
+    """Return Info.plist XML bytes with CFBundleShortVersionString & CFBundleVersion synchronized."""
+    with src_plist.open("rb") as fh:
+        data = plistlib.load(fh)
+    data["CFBundleShortVersionString"] = version
+    data["CFBundleVersion"] = build_number or get_build_number()
+    data.setdefault("LSMinimumSystemVersion", "12.0")
+    data.setdefault("NSHighResolutionCapable", True)
+    return plistlib.dumps(data, fmt=plistlib.FMT_XML, sort_keys=True)
+
+
+def patch_info_plist(
+    plist_path: Path,
+    version: str = VERSION,
+    build_number: str | None = None,
+) -> dict:
+    """Update an Info.plist file in place so app bundle version never drifts out of sync."""
+    updated = render_info_plist_bytes(plist_path, version=version, build_number=build_number)
+    plist_path.write_bytes(updated)
+    return plistlib.loads(updated)
+
+
+def _add_zip_bytes(zf: zipfile.ZipFile, data: bytes, arcname: str, executable: bool = False) -> None:
     zi = zipfile.ZipInfo(arcname)
     zi.compress_type = zipfile.ZIP_DEFLATED
     zi.external_attr = ((0o100755 if executable else 0o100644) << 16)
-    zf.writestr(zi, src.read_bytes())
+    zf.writestr(zi, data)
+
+
+def _add_zip_file(zf: zipfile.ZipFile, src: Path, arcname: str, executable: bool = False) -> None:
+    _add_zip_bytes(zf, src.read_bytes(), arcname, executable=executable)
 
 
 def build_macos() -> Path:
@@ -88,11 +131,12 @@ def build_macos() -> Path:
                     f"{prefix}/Perfect Offline Translator.app/Contents/Resources/app/{rel}",
                 )
         plist = ROOT / "macos/Perfect Offline Translator.app/Contents/Info.plist"
+        plist_bytes = render_info_plist_bytes(plist)
         launcher = ROOT / "macos/Perfect Offline Translator.app/Contents/MacOS/PerfectOfflineTranslator"
         icns = ROOT / "macos/Perfect Offline Translator.app/Contents/Resources/AppIcon.icns"
         installer = ROOT / "macos/install-macos.sh"
         quick_mac = ROOT / "macos/quick-translate-macos.sh"
-        _add_zip_file(zf, plist, f"{prefix}/Perfect Offline Translator.app/Contents/Info.plist")
+        _add_zip_bytes(zf, plist_bytes, f"{prefix}/Perfect Offline Translator.app/Contents/Info.plist")
         _add_zip_file(
             zf,
             launcher,
@@ -105,7 +149,7 @@ def build_macos() -> Path:
         _add_zip_file(zf, installer, f"{prefix}/macos/install-macos.sh", executable=True)
         if quick_mac.is_file():
             _add_zip_file(zf, quick_mac, f"{prefix}/macos/quick-translate-macos.sh", executable=True)
-        _add_zip_file(zf, plist, f"{prefix}/macos/Perfect Offline Translator.app/Contents/Info.plist")
+        _add_zip_bytes(zf, plist_bytes, f"{prefix}/macos/Perfect Offline Translator.app/Contents/Info.plist")
         _add_zip_file(
             zf,
             launcher,
@@ -193,7 +237,38 @@ def build_firefox_extension() -> Path:
     return archive
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Build desktop release archives or sync macOS Info.plist.")
+    parser.add_argument(
+        "--patch-plist",
+        type=Path,
+        default=None,
+        help="Update CFBundleShortVersionString and CFBundleVersion in the given Info.plist and exit.",
+    )
+    parser.add_argument(
+        "--sync-plist",
+        action="store_true",
+        help="Synchronize macos/Perfect Offline Translator.app/Contents/Info.plist in place and exit.",
+    )
+    args = parser.parse_args(argv)
+
+    if args.patch_plist is not None:
+        patched = patch_info_plist(args.patch_plist)
+        print(
+            f"Patched {args.patch_plist}: CFBundleShortVersionString={patched['CFBundleShortVersionString']}, "
+            f"CFBundleVersion={patched['CFBundleVersion']}"
+        )
+        return
+
+    if args.sync_plist:
+        repo_plist = ROOT / "macos/Perfect Offline Translator.app/Contents/Info.plist"
+        patched = patch_info_plist(repo_plist)
+        print(
+            f"Synced {repo_plist}: CFBundleShortVersionString={patched['CFBundleShortVersionString']}, "
+            f"CFBundleVersion={patched['CFBundleVersion']}"
+        )
+        return
+
     DIST.mkdir(parents=True, exist_ok=True)
     for fn in (
         build_linux,

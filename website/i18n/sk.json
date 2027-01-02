@@ -113,6 +113,7 @@
   "macos_li2": "Využíva Apple Silicon GPU cez lokálnu Ollamu (TranslateGemma 12B / 4B)",
   "macos_li3": "Preklad dokumentov (.odt, .docx, .pdf, .srt), glosár a lokálna história",
   "dl_macos_bin": "Stiahnuť macOS (Apple Silicon)",
+  "dl_macos_intel": "Stiahnuť macOS (Intel x64)",
   "dl_macos": "App balík (.zip)",
   "win_tag": "Portable ZIP • Bez inštalácie",
   "win_li1": "Skutočný Portable ZIP: len rozbaľ a dvojklikni na PerfectOfflineTranslator.exe (bez Pythonu, bez inštalácie, bez admin práv, ide aj z USB)",

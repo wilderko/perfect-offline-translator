@@ -3,6 +3,7 @@ package app.offlinetranslator.engine
 enum class TtsVoiceType {
     KOKORO_MULTI,
     VITS,
+    MATCHA,
 }
 
 data class KokoroSpeakerMapping(
@@ -16,14 +17,19 @@ data class TtsVoicePack(
     val title: String,
     val engineBadge: String,
     val type: TtsVoiceType,
-    val languages: List<String>, // exact LanguageInfo.code values covered
+    val languages: List<String>, // exact LanguageInfo.code values covered (or "*" for any/custom local voice)
     val archiveName: String,
     val sizeLabel: String,
     val sizeBytesEstimate: Long,
     val featured: Boolean = false,
+    val isLocal: Boolean = false,
 ) {
     val downloadUrl: String
-        get() = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$archiveName"
+        get() = if (isLocal || archiveName.isBlank()) {
+            ""
+        } else {
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$archiveName"
+        }
 }
 
 /**
@@ -109,7 +115,8 @@ object TtsVoiceCatalog {
 
     private val byId = voices.associateBy { it.id }
 
-    fun findById(id: String): TtsVoicePack? = byId[id]
+    fun findById(id: String, extraPacks: List<TtsVoicePack> = emptyList()): TtsVoicePack? =
+        byId[id] ?: extraPacks.firstOrNull { it.id == id }
 
     /**
      * Best neural voice pack to download for a given language code.
@@ -164,41 +171,54 @@ object TtsVoiceCatalog {
 
     /**
      * Picks the best ALREADY INSTALLED neural voice pack for a language code.
-     * 1) Explicit user choice (if installed and supports this language)
-     * 2) Exact regional VITS pack (e.g. es-MX, pt-BR) for regional accent authenticity
+     * Supports both curated catalog voices and user-imported local Sherpa-ONNX voices (`extraPacks`).
+     * 1) Explicit user choice (if installed and supports this language or wildcard "*")
+     * 2) Exact regional VITS/Matcha pack (e.g. es-MX, pt-BR) for regional accent authenticity
      * 3) Kokoro-82M studio multi-lang pack
-     * 4) Exact per-language VITS pack
+     * 4) Exact per-language VITS/Matcha pack
      * 5) Base language match
+     * 6) Wildcard ("*") local voice fallback
      */
     fun pickInstalledForLanguage(
         langCode: String,
         installedIds: Set<String>,
         preferredVoiceByLang: Map<String, String> = emptyMap(),
+        extraPacks: List<TtsVoicePack> = emptyList(),
     ): TtsVoicePack? {
-        val installed = voices.filter { it.id in installedIds }
+        val allVoices = if (extraPacks.isEmpty()) voices else (voices + extraPacks).distinctBy { it.id }
+        val installed = allVoices.filter { it.id in installedIds }
         if (installed.isEmpty()) return null
 
         val base = langCode.substringBefore('-').lowercase()
+        fun TtsVoicePack.coversLang(): Boolean =
+            languages.contains("*") ||
+                languages.contains(langCode) ||
+                languages.any { it.equals(base, ignoreCase = true) }
+
         val explicitId = preferredVoiceByLang[langCode]
             ?: preferredVoiceByLang[base]
+            ?: preferredVoiceByLang["*"]
         if (explicitId != null) {
-            installed.firstOrNull { pack ->
-                pack.id == explicitId && (
-                    pack.languages.contains(langCode) ||
-                        pack.languages.any { it.equals(base, ignoreCase = true) }
-                    )
-            }?.let { return it }
+            installed.firstOrNull { pack -> pack.id == explicitId && pack.coversLang() }?.let { return it }
         }
 
-        // Exact regional VITS pack (e.g. es-MX, pt-BR) takes precedence for regional accent authenticity
+        // Exact regional VITS/Matcha pack (e.g. es-MX, pt-BR) takes precedence for regional accent authenticity
         if ("-" in langCode) {
-            installed.firstOrNull { it.type == TtsVoiceType.VITS && it.languages.contains(langCode) }?.let { return it }
+            installed.firstOrNull {
+                (it.type == TtsVoiceType.VITS || it.type == TtsVoiceType.MATCHA) && it.languages.contains(langCode)
+            }?.let { return it }
         }
         // Studio Kokoro multi-lang pack if installed and covers this language
         installed.firstOrNull { it.type == TtsVoiceType.KOKORO_MULTI && it.languages.contains(langCode) }?.let { return it }
-        // Dedicated VITS pack matching exact code
-        installed.firstOrNull { it.type == TtsVoiceType.VITS && it.languages.contains(langCode) }?.let { return it }
-        // Base code fallback
-        return installed.firstOrNull { it.languages.any { l -> l.equals(base, ignoreCase = true) } }
+        // Dedicated VITS/Matcha pack matching exact code
+        installed.firstOrNull {
+            (it.type == TtsVoiceType.VITS || it.type == TtsVoiceType.MATCHA) && it.languages.contains(langCode)
+        }?.let { return it }
+        // Base code fallback (specific language packs before wildcard)
+        installed.firstOrNull {
+            it.languages.any { l -> l != "*" && l.equals(base, ignoreCase = true) }
+        }?.let { return it }
+        // Wildcard ("*") local voice fallback
+        return installed.firstOrNull { it.languages.contains("*") }
     }
 }

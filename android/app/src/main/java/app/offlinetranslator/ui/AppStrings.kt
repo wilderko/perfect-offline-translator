@@ -226,6 +226,17 @@ data class UiStrings(
     val tinyLidDownloadBtn: String = "Download TinyLID (3.9 MB)",
     val tinyLidInstalledBadge: String = "✓ TinyLID detector installed (3.9 MB)",
     val tinyLidMissingBadge: String = "⚠ TinyLID detector required (3.9 MB)",
+    // Local Sherpa-ONNX TTS voice import (Piper/VITS, Matcha, Kokoro)
+    val importLocalVoiceBtn: String = "Import Local Voice",
+    val importLocalVoiceTitle: String = "Import Local Sherpa-ONNX Voice",
+    val importLocalVoiceDesc: String = "Import a custom offline TTS voice from device storage (works 100% offline). Supports Piper/VITS (.onnx + .onnx.json or tokens.txt), Matcha (acoustic .onnx + vocoder .onnx + tokens.txt), Kokoro (.onnx + voices.bin + tokens.txt), or .tar.bz2 / .tar.gz / .zip archives.",
+    val importLocalVoiceNameLabel: String = "Voice name (optional)",
+    val importLocalVoiceLangLabel: String = "Language",
+    val importLocalVoiceAutoLang: String = "Auto-detect from model",
+    val importLocalVoiceAnyLang: String = "Any / All languages",
+    val importLocalVoicePickFolderBtn: String = "Pick Folder",
+    val importLocalVoicePickFilesBtn: String = "Pick Files / Archive",
+    val ttsLocalBadge: String = "Local",
 )
 
 object AppStringsCatalog {
@@ -583,6 +594,16 @@ object AppStringsCatalog {
         tinyLidDownloadBtn = "Stiahnuť TinyLID (3,9 MB)",
         tinyLidInstalledBadge = "✓ Detektor TinyLID nainštalovaný (3,9 MB)",
         tinyLidMissingBadge = "⚠ Vyžaduje sa detektor TinyLID (3,9 MB)",
+        importLocalVoiceBtn = "Importovať lokálny hlas",
+        importLocalVoiceTitle = "Importovať lokálny Sherpa-ONNX hlas",
+        importLocalVoiceDesc = "Importujte vlastný offline TTS hlas z úložiska telefónu (funguje 100 % offline). Podporuje Piper/VITS (.onnx + .onnx.json alebo tokens.txt), Matcha (akustický .onnx + vocoder .onnx + tokens.txt), Kokoro (.onnx + voices.bin + tokens.txt) alebo archívy .tar.bz2 / .tar.gz / .zip.",
+        importLocalVoiceNameLabel = "Názov hlasu (voliteľné)",
+        importLocalVoiceLangLabel = "Jazyk",
+        importLocalVoiceAutoLang = "Rozpoznať automaticky z modelu",
+        importLocalVoiceAnyLang = "Ľubovoľný / Všetky jazyky",
+        importLocalVoicePickFolderBtn = "Vybrať priečinok",
+        importLocalVoicePickFilesBtn = "Vybrať súbory / archív",
+        ttsLocalBadge = "Lokálny",
     )
 
     private val cs = en.copy(
@@ -654,6 +675,16 @@ object AppStringsCatalog {
         tierFlagship = "🏆 Vlajková loď",
         tierBalanced = "⚡ Střední třída",
         tierLite = "🪶 Úsporný režim",
+        importLocalVoiceBtn = "Importovat lokální hlas",
+        importLocalVoiceTitle = "Importovat lokální Sherpa-ONNX hlas",
+        importLocalVoiceDesc = "Importujte vlastní offline TTS hlas z úložiště zařízení (funguje 100 % offline). Podporuje Piper/VITS (.onnx + .onnx.json nebo tokens.txt), Matcha (akustický .onnx + vocoder .onnx + tokens.txt), Kokoro (.onnx + voices.bin + tokens.txt) nebo archivy .tar.bz2 / .tar.gz / .zip.",
+        importLocalVoiceNameLabel = "Název hlasu (volitelné)",
+        importLocalVoiceLangLabel = "Jazyk",
+        importLocalVoiceAutoLang = "Rozpoznat automaticky z modelu",
+        importLocalVoiceAnyLang = "Libovolný / Všechny jazyky",
+        importLocalVoicePickFolderBtn = "Vybrat složku",
+        importLocalVoicePickFilesBtn = "Vybrat soubory / archiv",
+        ttsLocalBadge = "Lokální",
     )
 
     private val de = en.copy(

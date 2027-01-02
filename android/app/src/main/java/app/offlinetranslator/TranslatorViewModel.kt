@@ -167,11 +167,14 @@ data class TranslatorUiState(
     val speakingTag: String? = null,
     val speakingEngineLabel: String = "",
     val installedVoiceIds: Set<String> = emptySet(),
+    val localVoicePacks: List<TtsVoicePack> = emptyList(),
     val preferredTtsVoices: Map<String, String> = emptyMap(),
     val pendingVoicePrompt: PendingVoiceDownloadPrompt? = null,
     val downloadingVoiceId: String? = null,
     val voiceDownloadProgress: Float = 0f,
     val voiceDownloadLabel: String = "",
+    val isImportingLocalVoice: Boolean = false,
+    val localVoiceImportLabel: String = "",
     // Offline Neural Speech Recognition (ASR) & Live Translation
     val installedSttIds: Set<String> = emptySet(),
     val preferredSttModelId: String? = null,
@@ -510,11 +513,12 @@ class TranslatorViewModel(app: Application) : AndroidViewModel(app) {
         val missingOcr = ocrEngine.firstRunTessCodes(appLang).filter { it !in ocrEngine.listInstalledTessCodes() }
 
         val curVoices = _ui.value.installedVoiceIds
+        val localVoices = _ui.value.localVoicePacks
         val desiredVoices = TtsVoiceCatalog.firstRunVoicePacks(appLang, isLite)
         val missingVoices = desiredVoices.filter { pack ->
             // Skip if exact pack is already installed OR every language it represents already has an installed neural voice
             pack.id !in curVoices && !pack.languages.all { l ->
-                TtsVoiceCatalog.pickInstalledForLanguage(l, curVoices) != null
+                TtsVoiceCatalog.pickInstalledForLanguage(l, curVoices, extraPacks = localVoices) != null
             }
         }
 
@@ -2033,7 +2037,12 @@ class TranslatorViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Offline Neural Text-to-Speech (Sherpa-ONNX Kokoro / Piper / MMS + System Offline Fallback) ----
 
     fun refreshInstalledVoices() {
-        _ui.update { it.copy(installedVoiceIds = ttsEngine.listInstalledVoiceIds()) }
+        _ui.update {
+            it.copy(
+                installedVoiceIds = ttsEngine.listInstalledVoiceIds(),
+                localVoicePacks = ttsEngine.listLocalVoicePacks(),
+            )
+        }
     }
 
     fun speakText(text: String, langCode: String, tag: String) {
@@ -2196,9 +2205,97 @@ class TranslatorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun importLocalVoiceFolder(treeUri: Uri, customTitle: String?, preferredLangCode: String?) {
+        if (_ui.value.isImportingLocalVoice) return
+        _ui.update {
+            it.copy(
+                isImportingLocalVoice = true,
+                localVoiceImportLabel = "Importing local Sherpa-ONNX voice folder...",
+                errorMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val pack = ttsEngine.importLocalVoiceFromTreeUri(
+                    treeUri = treeUri,
+                    customTitle = customTitle,
+                    preferredLangCode = preferredLangCode,
+                    onProgress = { label ->
+                        _ui.update { it.copy(localVoiceImportLabel = label) }
+                    },
+                )
+                refreshInstalledVoices()
+                selectPreferredTtsVoice(pack)
+                _ui.update {
+                    it.copy(
+                        isImportingLocalVoice = false,
+                        localVoiceImportLabel = "",
+                        statusLine = "🔊 Imported local voice: ${pack.title} (${pack.engineBadge})",
+                    )
+                }
+            } catch (t: Throwable) {
+                val cancelled = t is kotlinx.coroutines.CancellationException
+                _ui.update {
+                    it.copy(
+                        isImportingLocalVoice = false,
+                        localVoiceImportLabel = "",
+                        errorMessage = if (cancelled) null else (t.message ?: "Local voice import failed."),
+                    )
+                }
+            }
+        }
+    }
+
+    fun importLocalVoiceFiles(uris: List<Uri>, customTitle: String?, preferredLangCode: String?) {
+        if (uris.isEmpty() || _ui.value.isImportingLocalVoice) return
+        _ui.update {
+            it.copy(
+                isImportingLocalVoice = true,
+                localVoiceImportLabel = "Importing local Sherpa-ONNX voice files...",
+                errorMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val pack = ttsEngine.importLocalVoiceFromFileUris(
+                    uris = uris,
+                    customTitle = customTitle,
+                    preferredLangCode = preferredLangCode,
+                    onProgress = { label ->
+                        _ui.update { it.copy(localVoiceImportLabel = label) }
+                    },
+                )
+                refreshInstalledVoices()
+                selectPreferredTtsVoice(pack)
+                _ui.update {
+                    it.copy(
+                        isImportingLocalVoice = false,
+                        localVoiceImportLabel = "",
+                        statusLine = "🔊 Imported local voice: ${pack.title} (${pack.engineBadge})",
+                    )
+                }
+            } catch (t: Throwable) {
+                val cancelled = t is kotlinx.coroutines.CancellationException
+                _ui.update {
+                    it.copy(
+                        isImportingLocalVoice = false,
+                        localVoiceImportLabel = "",
+                        errorMessage = if (cancelled) null else (t.message ?: "Local voice import failed."),
+                    )
+                }
+            }
+        }
+    }
+
     fun selectPreferredTtsVoice(pack: TtsVoicePack) {
         val updated = _ui.value.preferredTtsVoices.toMutableMap()
-        pack.languages.forEach { lang -> updated[lang] = pack.id }
+        if (pack.languages.contains("*")) {
+            updated["*"] = pack.id
+            val curTarget = LanguageCatalog.ttsLangCode(_ui.value.targetLang)
+            if (curTarget.isNotBlank()) updated[curTarget] = pack.id
+        } else {
+            pack.languages.forEach { lang -> updated[lang] = pack.id }
+        }
         savePreferredTtsVoices(updated)
         _ui.update {
             it.copy(
@@ -2220,9 +2317,15 @@ class TranslatorViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteVoicePack(voiceId: String) {
         ttsEngine.deleteVoice(voiceId)
         val cleanedPrefs = _ui.value.preferredTtsVoices.filterValues { it != voiceId }
+        val clearedReaderVoice = if (_ui.value.readerVoiceId == voiceId) null else _ui.value.readerVoiceId
         if (cleanedPrefs.size != _ui.value.preferredTtsVoices.size) {
             savePreferredTtsVoices(cleanedPrefs)
-            _ui.update { it.copy(preferredTtsVoices = cleanedPrefs) }
+        }
+        _ui.update {
+            it.copy(
+                preferredTtsVoices = cleanedPrefs,
+                readerVoiceId = clearedReaderVoice,
+            )
         }
         refreshInstalledVoices()
     }

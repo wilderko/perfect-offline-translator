@@ -249,6 +249,7 @@
     macos_li2: "Runs TranslateGemma 12B / 4B natively on Apple Silicon GPU via Ollama",
     macos_li3: "Full document translation (.odt, .docx, .pdf, .srt), glossary & history",
     dl_macos_bin: "Download macOS (Apple Silicon)",
+    dl_macos_intel: "Download macOS (Intel x64)",
     dl_macos: "App Bundle (.zip)",
     win_tag: "Portable ZIP • Zero Install",
     win_li1: "True Portable ZIP: unzip & double-click PerfectOfflineTranslator.exe (zero Python, zero installer, zero admin rights, USB-ready)",
@@ -617,6 +618,9 @@
   $("dl-linux-bin").href = `${RELEASE_BASE}/perfect-offline-translator-linux-x64`;
   $("dl-linux").href = `${RELEASE_BASE}/perfect-offline-translator-v${VERSION}-linux.tar.gz`;
   $("dl-macos-bin").href = `${RELEASE_BASE}/Perfect-Offline-Translator-macos-arm64.dmg`;
+  if ($("dl-macos-intel")) {
+    $("dl-macos-intel").href = `${RELEASE_BASE}/Perfect-Offline-Translator-macos-x64.dmg`;
+  }
   $("dl-macos").href = `${RELEASE_BASE}/perfect-offline-translator-v${VERSION}-macos.zip`;
   $("dl-win-portable").href = `${RELEASE_BASE}/perfect-offline-translator-windows-x64-portable.zip`;
   $("dl-win-exe").href = `${RELEASE_BASE}/perfect-offline-translator-windows-x64.exe`;

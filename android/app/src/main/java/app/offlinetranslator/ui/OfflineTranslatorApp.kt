@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1842,9 +1843,11 @@ private fun DocumentAudioReaderCard(
                     )
                 }
 
-                // Explicit Installed Neural Voice Picker (lets user pick Lili, Coqui SK, Jirka ♂, Artur ♂, Kokoro directly!)
-                val installedVoicePacks = remember(state.installedVoiceIds) {
-                    TtsVoiceCatalog.voices.filter { it.id in state.installedVoiceIds }
+                // Explicit Installed Neural Voice Picker (lets user pick Lili, Coqui SK, Jirka ♂, Artur ♂, Kokoro, or Local voices directly!)
+                val installedVoicePacks = remember(state.installedVoiceIds, state.localVoicePacks) {
+                    (state.localVoicePacks + TtsVoiceCatalog.voices)
+                        .distinctBy { it.id }
+                        .filter { it.id in state.installedVoiceIds }
                 }
                 if (installedVoicePacks.isNotEmpty()) {
                     val activePackTitle = state.readerVoiceId
@@ -2331,6 +2334,31 @@ private fun ModelsTab(
     val context = LocalContext.current
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importLocalGguf(uri)
+    }
+    var showImportLocalVoiceDialog by remember { mutableStateOf(false) }
+    var pendingLocalVoiceTitle by remember { mutableStateOf("") }
+    var pendingLocalVoiceLang by remember { mutableStateOf("auto") }
+    val localVoiceFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        if (treeUri != null) {
+            vm.importLocalVoiceFolder(
+                treeUri = treeUri,
+                customTitle = pendingLocalVoiceTitle.takeIf { it.isNotBlank() },
+                preferredLangCode = pendingLocalVoiceLang,
+            )
+            pendingLocalVoiceTitle = ""
+            pendingLocalVoiceLang = "auto"
+        }
+    }
+    val localVoiceFilesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            vm.importLocalVoiceFiles(
+                uris = uris,
+                customTitle = pendingLocalVoiceTitle.takeIf { it.isNotBlank() },
+                preferredLangCode = pendingLocalVoiceLang,
+            )
+            pendingLocalVoiceTitle = ""
+            pendingLocalVoiceLang = "auto"
+        }
     }
     var lanUrl by remember(state.lanServerUrl) { mutableStateOf(state.lanServerUrl) }
     var lanModel by remember(state.lanModelName) { mutableStateOf(state.lanModelName) }
@@ -2867,14 +2895,50 @@ private fun ModelsTab(
             }
         }
 
-        // ---- Offline Neural Voices (TTS • Sherpa-ONNX Kokoro + Piper + Coqui/MMS) ----
+        // ---- Offline Neural Voices (TTS • Sherpa-ONNX Kokoro + Piper + Matcha + Coqui/MMS + Local Import) ----
         var voiceQuery by remember { mutableStateOf("") }
-        Text(s.ttsVoicesTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                s.ttsVoicesTitle,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(
+                onClick = { showImportLocalVoiceDialog = true },
+                enabled = !state.isImportingLocalVoice,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(s.importLocalVoiceBtn, style = MaterialTheme.typography.labelMedium)
+            }
+        }
         Text(
             s.ttsVoicesSubtitle,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        if (state.isImportingLocalVoice) {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        state.localVoiceImportLabel.ifBlank { s.importLocalVoiceTitle },
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
 
         if (state.downloadingVoiceId != null) {
             Card(
@@ -2898,41 +2962,68 @@ private fun ModelsTab(
         )
 
         val activeLangSet = buildSet {
-            add(state.targetLang)
-            if (state.sourceLang != "auto") add(state.sourceLang)
+            add(LanguageCatalog.ttsLangCode(state.targetLang))
+            if (state.sourceLang != "auto") add(LanguageCatalog.ttsLangCode(state.sourceLang))
             state.detectedLang?.let { add(it) }
             add(s.code)
         }
-        val installedVoicePacks = remember(state.installedVoiceIds) {
-            TtsVoiceCatalog.voices.filter { it.id in state.installedVoiceIds }
+        val allVoiceCatalog = remember(state.localVoicePacks) {
+            (state.localVoicePacks + TtsVoiceCatalog.voices).distinctBy { it.id }
         }
-        val filteredVoices = remember(voiceQuery, state.installedVoiceIds, state.targetLang, state.sourceLang, s.code) {
+        val installedVoicePacks = remember(state.installedVoiceIds, allVoiceCatalog) {
+            allVoiceCatalog.filter { it.id in state.installedVoiceIds }
+        }
+        val filteredVoices = remember(voiceQuery, state.installedVoiceIds, allVoiceCatalog, state.targetLang, state.sourceLang, s.code) {
             val q = voiceQuery.trim().lowercase()
-            val all = TtsVoiceCatalog.voices.filter { v ->
+            val all = allVoiceCatalog.filter { v ->
                 q.isEmpty() ||
                     v.title.lowercase().contains(q) ||
                     v.engineBadge.lowercase().contains(q) ||
+                    (v.isLocal && ("local".contains(q) || s.ttsLocalBadge.lowercase().contains(q))) ||
                     v.languages.any { it.lowercase().contains(q) }
             }
             all.sortedWith(
-                compareByDescending<app.offlinetranslator.engine.TtsVoicePack> { it.id in state.installedVoiceIds }
+                compareByDescending<app.offlinetranslator.engine.TtsVoicePack> { it.id in state.installedVoiceIds && it.isLocal }
+                    .thenByDescending { it.id in state.installedVoiceIds }
                     .thenByDescending { it.id == "kokoro-multi-v1" }
                     .thenByDescending { it.languages.any { l -> l in activeLangSet } }
                     .thenByDescending { it.featured }
             )
         }
-        val shownVoices = if (voiceQuery.isBlank()) filteredVoices.take(8) else filteredVoices
+        val shownVoices = if (voiceQuery.isBlank()) {
+            filteredVoices.take(maxOf(8, installedVoicePacks.size + 4))
+        } else {
+            filteredVoices
+        }
+        val activeTargetTtsLang = LanguageCatalog.ttsLangCode(state.targetLang)
         shownVoices.forEach { pack ->
             val isInstalled = pack.id in state.installedVoiceIds
-            val isForActive = pack.languages.any { it in activeLangSet }
+            val isWildcard = pack.languages.contains("*")
+            val isForActive = isWildcard || pack.languages.any { it in activeLangSet }
             val overlappingLangs = if (isInstalled) {
-                pack.languages.filter { lang ->
-                    installedVoicePacks.any { other -> other.id != pack.id && lang in other.languages }
+                if (isWildcard) {
+                    if (installedVoicePacks.size > 1) listOf(activeTargetTtsLang) else emptyList()
+                } else {
+                    pack.languages.filter { lang ->
+                        installedVoicePacks.any { other ->
+                            other.id != pack.id && (lang in other.languages || "*" in other.languages)
+                        }
+                    }
                 }
             } else emptyList()
             val hasOverlap = overlappingLangs.isNotEmpty()
             val isSelectedForAllOverlaps = hasOverlap && overlappingLangs.all { lang ->
-                TtsVoiceCatalog.pickInstalledForLanguage(lang, state.installedVoiceIds, state.preferredTtsVoices)?.id == pack.id
+                TtsVoiceCatalog.pickInstalledForLanguage(
+                    langCode = lang,
+                    installedIds = state.installedVoiceIds,
+                    preferredVoiceByLang = state.preferredTtsVoices,
+                    extraPacks = state.localVoicePacks,
+                )?.id == pack.id
+            }
+            val langTag = when {
+                !pack.isLocal -> ""
+                isWildcard -> " • ALL"
+                else -> " • ${pack.languages.joinToString("/") { it.uppercase() }}"
             }
             Card(
                 shape = RoundedCornerShape(12.dp),
@@ -2950,10 +3041,34 @@ private fun ModelsTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(pack.title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                pack.title,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (pack.isLocal) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                ) {
+                                    Text(
+                                        s.ttsLocalBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
                         Text(
-                            "${pack.engineBadge} • ${pack.sizeLabel}" +
+                            "${pack.engineBadge} • ${pack.sizeLabel}$langTag" +
                                 when {
                                     isInstalled && (!hasOverlap || isSelectedForAllOverlaps) -> " • ${s.activeLabel}"
                                     isInstalled -> " • ${s.ttsInstalledBadge}"
@@ -2989,6 +3104,118 @@ private fun ModelsTab(
                     }
                 }
             }
+        }
+
+        if (showImportLocalVoiceDialog) {
+            var langDropdownOpen by remember { mutableStateOf(false) }
+            val selectedLangLabel = when (pendingLocalVoiceLang) {
+                "auto" -> s.importLocalVoiceAutoLang
+                "*" -> s.importLocalVoiceAnyLang
+                else -> LanguageCatalog.find(pendingLocalVoiceLang).let {
+                    val label = if (s.code == "sk") it.nameSk else it.nameEn
+                    "$label (${it.code})"
+                }
+            }
+            AlertDialog(
+                onDismissRequest = { showImportLocalVoiceDialog = false },
+                title = { Text(s.importLocalVoiceTitle) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            s.importLocalVoiceDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = pendingLocalVoiceTitle,
+                            onValueChange = { pendingLocalVoiceTitle = it },
+                            label = { Text(s.importLocalVoiceNameLabel) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                s.importLocalVoiceLangLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { langDropdownOpen = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        selectedLangLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = langDropdownOpen,
+                                    onDismissRequest = { langDropdownOpen = false },
+                                    modifier = Modifier.heightIn(max = 320.dp),
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(s.importLocalVoiceAutoLang) },
+                                        onClick = {
+                                            pendingLocalVoiceLang = "auto"
+                                            langDropdownOpen = false
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(s.importLocalVoiceAnyLang) },
+                                        onClick = {
+                                            pendingLocalVoiceLang = "*"
+                                            langDropdownOpen = false
+                                        },
+                                    )
+                                    LanguageCatalog.languages.forEach { langInfo ->
+                                        val langLabel = if (s.code == "sk") langInfo.nameSk else langInfo.nameEn
+                                        DropdownMenuItem(
+                                            text = { Text("$langLabel (${langInfo.code})") },
+                                            onClick = {
+                                                pendingLocalVoiceLang = langInfo.code
+                                                langDropdownOpen = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    showImportLocalVoiceDialog = false
+                                    localVoiceFolderPicker.launch(null)
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            ) {
+                                Text(s.importLocalVoicePickFolderBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    showImportLocalVoiceDialog = false
+                                    localVoiceFilesPicker.launch(arrayOf("*/*"))
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            ) {
+                                Text(s.importLocalVoicePickFilesBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { showImportLocalVoiceDialog = false }) {
+                        Text(s.cancelBtn)
+                    }
+                },
+            )
         }
 
         // Website, Open-Source & Donate Card

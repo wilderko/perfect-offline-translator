@@ -127,10 +127,11 @@ nix run github:wilderko/perfect-offline-translator#webui    # Local Web UI serve
 nix run github:wilderko/perfect-offline-translator#cli      # CLI
 ```
 
-### macOS (Apple Silicon `.dmg` & Universal App Bundle)
-**Easiest on Apple Silicon (M1–M5, zero Python required):**
-1. Download **`Perfect-Offline-Translator-macos-arm64.dmg`** from GitHub Releases, open it, and drag **`Perfect Offline Translator.app`** into `/Applications`.
-2. *(First launch of an unsigned open-source app on macOS: right-click → Open, or allow in System Settings → Privacy & Security → Open Anyway.)*
+### macOS (Apple Silicon & Intel `.dmg` + Universal App Bundle)
+**Easiest — Native `.dmg` installers (zero Python required):**
+1. **Apple Silicon (M1–M5):** Download **`Perfect-Offline-Translator-macos-arm64.dmg`** from GitHub Releases, open it, and drag **`Perfect Offline Translator.app`** into `/Applications`.
+2. **Intel Macs (x86_64):** Download **`Perfect-Offline-Translator-macos-x64.dmg`** from GitHub Releases, open it, and drag **`Perfect Offline Translator.app`** into `/Applications`.
+3. *(First launch of an unsigned open-source app on macOS: right-click → Open, or allow in System Settings → Privacy & Security → Open Anyway.)*
 
 **Or script installer (Apple Silicon & Intel):**
 ```bash
