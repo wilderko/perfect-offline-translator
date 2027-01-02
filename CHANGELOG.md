@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.7.4] - 2027-01-02
+
+### Added & Improved
+- **🔀 OpenAI-Compatible Inference Backend (Desktop — PR #21 by `@kiblik`)**:
+  - Added an optional OpenAI-compatible chat-completions backend (`offlinetranslator/openai_client.py`) selectable in Settings alongside local/self-hosted Ollama — works with local `llama-server`, `vLLM`, `LM Studio`, or explicitly entered remote OpenAI/OpenRouter/Groq endpoints with Bearer API key support.
+  - Shared model classification & default ranking (`build_model_info`, `rank_model`, `select_default`) across both Ollama and OpenAI-compatible backends, with gated recommend-only model pull UI.
+  - Hardened with strict `http://`/`https://` URL scheme validation, `follow_redirects=False` (protects Bearer tokens), offline-first loopback default (`http://127.0.0.1:8080/v1`), dynamic Offline Network Lockdown enforcement on every call (blocking remote endpoints while still allowing local loopback servers), and automatic fallback without `stream_options` for older servers.
+- **🖼️ Desktop Web UI Favicon (PR #20 by `@kiblik`)**:
+  - Added `static/favicon.png`, `<link rel="icon">` / `apple-touch-icon` tags in `static/index.html`, and a `/favicon.ico` route in `server.py` (eliminating browser 404s).
+
 ## [1.7.3] - 2026-12-31
 
 ### Added & Improved
